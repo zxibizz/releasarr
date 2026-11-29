@@ -34,6 +34,9 @@ else:
     Logger = logger.__class__
 
 JOB_POLL_INTERVAL = 5
+# How soon a task loop asks again after failing to read its schedule.
+SCHEDULE_RETRY_SECONDS = 30
+SHUTDOWN_TIMEOUT_SECONDS = 10
 # Upper bound on retained job history, trimmed after each drained job.
 JOB_HISTORY_LIMIT = 200
 
@@ -43,6 +46,7 @@ class SchedulerService:
 
     def __init__(self, container: AppContainer | None = None) -> None:
         self._shutdown = False
+        self._closed = False
         self.container = container or get_container()
         self.container.startup(service=LogService.SCHEDULER)
         self.logger: Logger = get_logger(LogComponent.SCHEDULER)
@@ -53,20 +57,30 @@ class SchedulerService:
         await self._register_tasks()
         await self._reclaim_interrupted_jobs()
 
-        tasks = [asyncio.create_task(self._run_scheduled_loop(kind)) for kind in TASK_ORDER]
-        tasks.append(asyncio.create_task(self._run_job_queue_loop()))
-
+        # A task group, so a loop that dies cancels its siblings before the
+        # shared clients are closed under them.
         try:
-            await asyncio.gather(*tasks)
+            async with asyncio.TaskGroup() as group:
+                for kind in TASK_ORDER:
+                    group.create_task(self._run_scheduled_loop(kind))
+                group.create_task(self._run_job_queue_loop())
         except asyncio.CancelledError:
             self.logger.info("Scheduler tasks cancelled")
         finally:
             await self.shutdown()
 
     async def shutdown(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         self.logger.info("Shutting down scheduler service")
         self._shutdown = True
-        await self.container.shutdown()
+        # Closing the pool talks to the database, which may be the very thing
+        # that is gone; a hang here would keep the process from exiting.
+        try:
+            await asyncio.wait_for(self.container.shutdown(), SHUTDOWN_TIMEOUT_SECONDS)
+        except TimeoutError:
+            self.logger.warning("Container shutdown timed out")
 
     async def _register_tasks(self) -> None:
         """Make every known task visible to the API, even before its first run."""
@@ -98,23 +112,16 @@ class SchedulerService:
 
     async def _run_scheduled_loop(self, kind: SyncJobKind) -> None:
         while not self._shutdown:
-            # Reload settings and the interval from the row, so edits made through
-            # the settings API take effect without a restart.
             try:
-                await self.container.apply_settings_updates()
+                delay = await self._seconds_until_due(kind)
             except Exception as exc:
-                self.logger.exception(f"Failed to refresh settings: {exc}")
-
-            record = await self.container.repositories.scheduled_tasks.get(kind)
-            interval = record.interval_seconds if record is not None else DEFAULT_INTERVALS[kind]
-
-            try:
-                delay = await self._seconds_until_due(kind, interval)
-            except Exception as exc:
+                # A database that went away - a postgres restart is enough - lands
+                # here. Let out, it would end this loop, and through `gather` every
+                # other one, while the process stayed up running nothing.
                 self.logger.bind(task=kind.value).exception(
                     f"Failed to read schedule for {kind.value}: {exc}"
                 )
-                delay = interval
+                delay = min(SCHEDULE_RETRY_SECONDS, DEFAULT_INTERVALS[kind])
 
             if delay > 0:
                 await self._sleep(delay)
@@ -122,10 +129,18 @@ class SchedulerService:
 
             await self._run_scheduled(kind)
 
-    async def _seconds_until_due(self, kind: SyncJobKind, interval: int) -> float:
+    async def _seconds_until_due(self, kind: SyncJobKind) -> float:
         """Seconds remaining before ``kind`` is due, or 0 when it should run now."""
 
+        # Reload settings and the interval from the row, so edits made through
+        # the settings API take effect without a restart.
+        try:
+            await self.container.apply_settings_updates()
+        except Exception as exc:
+            self.logger.exception(f"Failed to refresh settings: {exc}")
+
         record = await self.container.repositories.scheduled_tasks.get(kind)
+        interval = record.interval_seconds if record is not None else DEFAULT_INTERVALS[kind]
         last_execution = record.last_execution if record else None
         if last_execution is None:
             return 0.0
@@ -169,8 +184,10 @@ class SchedulerService:
             )
         except Exception as exc:
             task_logger.exception(f"Failed to record run of {kind.value}: {exc}")
-            # Without a recorded execution the loop would spin, so back off.
-            await self._sleep(DEFAULT_INTERVALS[kind])
+            # Without a recorded execution the loop would spin, so back off - but
+            # only as long as a failed schedule read does, or an hourly task
+            # would sit out an hour after a database blip.
+            await self._sleep(min(SCHEDULE_RETRY_SECONDS, DEFAULT_INTERVALS[kind]))
 
     async def _run_job_queue_loop(self) -> None:
         """Drain jobs queued over the API."""
@@ -220,7 +237,18 @@ async def main() -> None:
         loop.add_signal_handler(sig, stop_event.set)
 
     service_task = asyncio.create_task(service.start())
-    await stop_event.wait()
+    stop_task = asyncio.create_task(stop_event.wait())
+    await asyncio.wait({service_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
+
+    if not stop_event.is_set():
+        # Nothing asked the service to stop, so a task loop died and took the
+        # rest down with it (see `start`). Exiting hands the restart to the
+        # supervisor; staying up would leave a process that runs nothing.
+        stop_task.cancel()
+        error = None if service_task.cancelled() else service_task.exception()
+        service.logger.opt(exception=error).error("Scheduler stopped unexpectedly; exiting")
+        raise SystemExit(1)
+
     await service.shutdown()
     service_task.cancel()
     try:

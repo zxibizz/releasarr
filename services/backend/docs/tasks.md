@@ -63,6 +63,15 @@ runs update that row (last execution, duration, status, error) rather than
 writing a job history row, which keeps a 30-second task from producing thousands
 of rows a day.
 
+A task loop survives its database going away. A failed schedule read is logged and
+asked again after `SCHEDULE_RETRY_SECONDS` (30 s), so the worker resumes on its own
+once postgres is back. It used to let the error out: `gather` passed it on, the
+shutdown that followed stopped every other loop and closed the shared clients, and
+the process stayed up running nothing until someone restarted the container. Should
+a loop still die, the task group cancels the others, `main()` exits with status 1
+instead of waiting for a signal, and s6 starts a fresh scheduler in the production
+image. The dev stack's `watchfiles` restarts it only on the next file change.
+
 ## Re-grab pacing
 
 The sweep asks a tracker to search again for every release it checks, and a

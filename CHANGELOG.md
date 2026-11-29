@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The scheduler no longer stops for good when the database restarts.** A postgres restart
+  (an image update is enough) made one task loop fail to read its schedule, which shut down
+  every other loop while the process stayed up: no syncs, no imports, until the container was
+  restarted by hand. The loop now retries after 30 seconds, and a scheduler that stops on its
+  own exits so s6 starts it again.
+
 ## [0.14.2] - 2026-11-29
 
 ### Fixed
