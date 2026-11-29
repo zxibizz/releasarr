@@ -46,6 +46,20 @@ REFRESH_POLL_INTERVAL_SECONDS = 1.0
 REFRESH_TIMEOUT_SECONDS = 30.0
 
 
+# How Sonarr's import preview words its refusal of a file whose name it reads no
+# episode from (``AugmentingFailedException``).
+UNPARSEABLE_NAME_MESSAGE = "Unable to parse episode info"
+
+
+def _is_unparseable_name(exc: httpx.HTTPStatusError) -> bool:
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return False
+    message = body.get("message") if isinstance(body, dict) else None
+    return isinstance(message, str) and message.startswith(UNPARSEABLE_NAME_MESSAGE)
+
+
 class SonarrHttpClient(ArrHttpClient, SonarrService):
     """Interact with Sonarr's HTTP API."""
 
@@ -393,11 +407,39 @@ class SonarrHttpClient(ArrHttpClient, SonarrService):
         own logs, so a file Sonarr cannot read would otherwise look like a success
         and leave the release marked as exported. And it resolves the metadata the
         command would otherwise overwrite with blanks - see ``_command_payload``.
+
+        The preview refuses a file whose name it reads no episode from, episodes
+        given or not, and with it every other file in the same call. The command
+        has no such check - it imports onto the episodes it is handed - so such a
+        file is still imported, with metadata worked out from the release instead.
         """
 
+        try:
+            return await self._preview(files)
+        except httpx.HTTPStatusError as exc:
+            if not _is_unparseable_name(exc):
+                raise
+            if len(files) == 1:
+                return {files[0].path: await self._release_metadata(files[0])}
+
+        # The batch was already retried; the same refusal is all a retry would get.
+        resolved: dict[str, dict[str, Any]] = {}
+        for file in files:
+            try:
+                resolved.update(await self._preview([file], retries=0))
+            except httpx.HTTPStatusError as exc:
+                if not _is_unparseable_name(exc):
+                    raise
+                resolved[file.path] = await self._release_metadata(file)
+        return resolved
+
+    async def _preview(
+        self, files: list[ManualImportFile], **kwargs: Any
+    ) -> dict[str, dict[str, Any]]:
         payload = await self._request(
             "POST",
             "/manualimport",
+            **kwargs,
             json=[
                 {
                     "path": file.path,
@@ -419,6 +461,47 @@ class SonarrHttpClient(ArrHttpClient, SonarrService):
             for item in payload
             if isinstance(item, dict) and item.get("path")
         }
+
+    async def _release_metadata(self, file: ManualImportFile) -> dict[str, Any]:
+        """Quality, languages and group for a file whose own name Sonarr cannot read.
+
+        The release name usually carries them (``[WEB-DL 1080p]``). Sonarr reads
+        quality only off a title it also finds an episode in, so a release name
+        without one is tried again with a placeholder episode. Nothing about
+        episodes is taken from the answer: the file goes onto the mapped one.
+        """
+
+        _logger.warning(
+            "Sonarr reads no episode from the file name; importing it onto the mapped episode",
+            path=file.path,
+            series_id=file.series_id,
+            episode_ids=file.episode_ids,
+        )
+        metadata: dict[str, Any] = {
+            "quality": {"quality": {"id": UNKNOWN_QUALITY_ID}},
+            "languages": [],
+        }
+        parsed = await self._parse_title(file.folder_name)
+        if parsed is None:
+            parsed = await self._parse_title(f"{file.folder_name} S01E01")
+        if parsed is None:
+            return metadata
+
+        if isinstance(parsed.get("quality"), dict):
+            metadata["quality"] = parsed["quality"]
+        if isinstance(parsed.get("languages"), list):
+            metadata["languages"] = parsed["languages"]
+        if isinstance(parsed.get("releaseGroup"), str) and parsed["releaseGroup"]:
+            metadata["releaseGroup"] = parsed["releaseGroup"]
+        return metadata
+
+    async def _parse_title(self, title: str) -> dict[str, Any] | None:
+        try:
+            payload = await self._request("GET", "/parse", params={"title": title})
+        except (HttpClientError, httpx.HTTPError):
+            return None
+        parsed = payload.get("parsedEpisodeInfo") if isinstance(payload, dict) else None
+        return parsed if isinstance(parsed, dict) else None
 
     async def _run_import_command(
         self,

@@ -70,11 +70,18 @@ key raises `HttpClientError` at call time with the name of the env var to set.
 | PUT | `/series/editor` | Move a series to another root folder (`moveFiles: true`) |
 | GET | `/rootfolder`, `/qualityprofile` | Library folders and profiles for the add flow |
 | POST | `/manualimport` | Import preview, to validate before committing |
+| GET | `/parse` | Quality and languages from the release name, for a file the preview refuses for its name |
 | POST | `/command` | Queue the `ManualImport` command (`importMode: copy`) |
 | GET | `/command/{id}` | Poll that command |
 
 Things that will surprise you:
 
+- **The import preview refuses a file whose name holds no episode Sonarr can read**
+  (`Koori_no_Jouheki_2_[09].mkv`), with a 500 `Unable to parse episode info from path`, even
+  though releasarr hands it the episode ids. One such file fails the whole batch. The
+  `ManualImport` command has no such check and imports onto the episodes it is given, so the
+  client previews the files one by one, and for a refused file takes quality and languages from
+  `/parse` of the release name instead (Unknown quality if that reads nothing too).
 - **`/series` is the sync's only read**, and it is not paginated. The wanted list is not
   consulted at all: a season with every aired episode filed is absent from it, and releasarr
   still wants a request for it. The sweep adopts every monitored season, refreshes the rows it

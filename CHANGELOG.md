@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Episodes whose file name Sonarr cannot read are imported.** Sonarr's import preview refuses
+  a file named without an episode number it recognises (`Koori_no_Jouheki_2_[09].mkv`), and with
+  it every other file of the release, so the export failed five times and gave up even though
+  the files were mapped. Such a file is now imported onto the episode it is mapped to, with the
+  quality and languages Sonarr reads from the release name.
+
 ## [0.14.1] - 2026-11-13
 
 ### Changed

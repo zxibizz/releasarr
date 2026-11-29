@@ -114,6 +114,171 @@ async def test_manual_import_fails_when_sonarr_cannot_read_the_file() -> None:
     assert command_calls == 0
 
 
+UNPARSEABLE_FILE = ManualImportFile(
+    path="/media/downloads/Koori no Jouheki 2 - AniLiberty/Koori_no_Jouheki_2_[09].mkv",
+    series_id=42,
+    episode_ids=[909],
+    folder_name="Koori no Jouheki 2nd Season - AniLiberty.TOP [WEB-DL 1080p][AVC][1-9]",
+)
+
+WEBDL_1080P = {
+    "quality": {"id": 3, "name": "WEBDL-1080p"},
+    "revision": {"version": 1, "real": 0, "isRepack": False},
+}
+
+
+def unparseable_preview(path: str) -> httpx.Response:
+    return httpx.Response(
+        500,
+        json={"message": f"Unable to parse episode info from path: {path}", "description": "..."},
+    )
+
+
+async def test_manual_import_still_imports_a_file_sonarr_reads_no_episode_from() -> None:
+    """The preview refuses such a file, and every other file sent with it; the command does not."""
+
+    previews: list[list[str]] = []
+    parsed_titles: list[str] = []
+    commands: list[Any] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/manualimport"):
+            items = json.loads(request.read())
+            previews.append([item["path"] for item in items])
+            if any(item["path"] == UNPARSEABLE_FILE.path for item in items):
+                return unparseable_preview(UNPARSEABLE_FILE.path)
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "path": IMPORT_FILE.path,
+                        "quality": {"quality": {"id": 9, "name": "HDTV-1080p"}},
+                        "languages": [{"id": 11, "name": "Russian"}],
+                        "releaseGroup": "teko",
+                    }
+                ],
+            )
+        if path.endswith("/parse"):
+            parsed_titles.append(request.url.params["title"])
+            return httpx.Response(
+                200,
+                json={
+                    "parsedEpisodeInfo": {
+                        "quality": WEBDL_1080P,
+                        "languages": [{"id": 8, "name": "Japanese"}],
+                        "releaseGroup": "AniLiberty",
+                    }
+                },
+            )
+        if path.endswith("/command/7"):
+            return httpx.Response(200, json={"id": 7, "status": "completed"})
+        commands.append(json.loads(request.read()))
+        return httpx.Response(201, json={"id": 7})
+
+    client = build_client(handler)
+    with patch.object(client._http, "_backoff_base", 0):
+        assert await client.manual_import([IMPORT_FILE, UNPARSEABLE_FILE]) is True
+
+    assert previews[0] == [IMPORT_FILE.path, UNPARSEABLE_FILE.path]
+    assert [IMPORT_FILE.path] in previews
+    assert parsed_titles == [UNPARSEABLE_FILE.folder_name]
+
+    files = {file["path"]: file for file in commands[0]["files"]}
+    assert files[IMPORT_FILE.path]["quality"] == {"quality": {"id": 9, "name": "HDTV-1080p"}}
+    assert files[IMPORT_FILE.path]["releaseGroup"] == "teko"
+    assert files[UNPARSEABLE_FILE.path] == {
+        "path": UNPARSEABLE_FILE.path,
+        "seriesId": 42,
+        "episodeIds": [909],
+        "folderName": UNPARSEABLE_FILE.folder_name,
+        "quality": WEBDL_1080P,
+        "languages": [{"id": 8, "name": "Japanese"}],
+        "releaseGroup": "AniLiberty",
+    }
+
+
+async def test_a_release_name_without_an_episode_is_parsed_with_a_placeholder() -> None:
+    parsed_titles: list[str] = []
+    commands: list[Any] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/manualimport"):
+            return unparseable_preview(UNPARSEABLE_FILE.path)
+        if path.endswith("/parse"):
+            title = request.url.params["title"]
+            parsed_titles.append(title)
+            if not title.endswith(" S01E01"):
+                return httpx.Response(200, json={"title": title})
+            return httpx.Response(200, json={"parsedEpisodeInfo": {"quality": WEBDL_1080P}})
+        if path.endswith("/command/7"):
+            return httpx.Response(200, json={"id": 7, "status": "completed"})
+        commands.append(json.loads(request.read()))
+        return httpx.Response(201, json={"id": 7})
+
+    client = build_client(handler)
+    with patch.object(client._http, "_backoff_base", 0):
+        assert await client.manual_import([UNPARSEABLE_FILE]) is True
+
+    assert parsed_titles == [
+        UNPARSEABLE_FILE.folder_name,
+        f"{UNPARSEABLE_FILE.folder_name} S01E01",
+    ]
+    assert commands[0]["files"][0]["quality"] == WEBDL_1080P
+    assert commands[0]["files"][0]["languages"] == []
+
+
+async def test_a_file_sonarr_cannot_read_falls_back_to_unknown_quality() -> None:
+    """Left out, the command would store quality and languages as nothing at all."""
+
+    commands: list[Any] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/manualimport"):
+            return unparseable_preview(UNPARSEABLE_FILE.path)
+        if path.endswith("/parse"):
+            return httpx.Response(200, json={"title": request.url.params["title"]})
+        if path.endswith("/command/7"):
+            return httpx.Response(200, json={"id": 7, "status": "completed"})
+        commands.append(json.loads(request.read()))
+        return httpx.Response(201, json={"id": 7})
+
+    client = build_client(handler)
+    with patch.object(client._http, "_backoff_base", 0):
+        assert await client.manual_import([UNPARSEABLE_FILE]) is True
+
+    assert commands[0]["files"][0]["quality"] == {"quality": {"id": 0}}
+    assert commands[0]["files"][0]["languages"] == []
+    assert commands[0]["files"][0]["episodeIds"] == [909]
+
+
+async def test_another_file_refused_alongside_an_unreadable_name_still_stops_the_import() -> None:
+    command_calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal command_calls
+        path = request.url.path
+        if path.endswith("/manualimport"):
+            items = json.loads(request.read())
+            if len(items) > 1:
+                return unparseable_preview(UNPARSEABLE_FILE.path)
+            if items[0]["path"] == UNPARSEABLE_FILE.path:
+                return unparseable_preview(UNPARSEABLE_FILE.path)
+            return httpx.Response(500, json={"message": "is not a valid *nix path"})
+        if path.endswith("/parse"):
+            return httpx.Response(200, json={})
+        if path.endswith("/command"):
+            command_calls += 1
+        return httpx.Response(201, json={"id": 7})
+
+    client = build_client(handler)
+    with patch.object(client._http, "_backoff_base", 0):
+        assert await client.manual_import([UNPARSEABLE_FILE, IMPORT_FILE]) is False
+    assert command_calls == 0
+
+
 async def test_manual_import_waits_for_the_queued_command_to_finish() -> None:
     """Sonarr only queues the command, so accepting it is not the same as importing."""
 
