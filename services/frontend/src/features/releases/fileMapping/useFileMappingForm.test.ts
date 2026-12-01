@@ -405,6 +405,26 @@ describe('useFileMappingForm', () => {
     expect(result.current.buildPayload([files[1]])).toEqual([]);
   });
 
+  it('maps a file to season 0 of its own request as a special', () => {
+    const { result } = renderHook(() => useFileMappingForm(packFiles, packRequests));
+
+    act(() => result.current.selectRequest('p3', packRequests[2]));
+    act(() => result.current.updateDraft('p3', { season: 0, episode: 3 }));
+
+    expect(result.current.buildPayload(packFiles)).toEqual([
+      {
+        file_id: 'p3',
+        request_mapping: {
+          request_id: 'req-s3',
+          request_title: 'Avatar - Season 3',
+          mapping_type: 'series',
+          season: 0,
+          episode: 3,
+        },
+      },
+    ]);
+  });
+
   it('leaves a series choice without an episode number out of the payload', () => {
     const { result } = renderHook(() => useFileMappingForm(files, packRequests));
 

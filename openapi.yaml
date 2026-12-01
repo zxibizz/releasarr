@@ -3386,7 +3386,8 @@ components:
           enum: [series]
         season:
           type: integer
-          minimum: 1
+          minimum: 0
+          description: Season 0 is Sonarr's specials.
         episode:
           type: integer
           minimum: 1

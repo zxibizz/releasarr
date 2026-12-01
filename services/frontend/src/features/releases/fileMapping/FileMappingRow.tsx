@@ -160,7 +160,7 @@ export function FileMappingRow({
               <Group gap="sm" wrap="nowrap" style={{ flex: episodeFieldsFlex, minWidth: 0 }}>
                 <NumberInput
                   label={t('fileMapping.season', { defaultValue: 'Season' })}
-                  min={1}
+                  min={0}
                   inputMode="numeric"
                   style={{ flex: 1, minWidth: 0 }}
                   value={draft.season ?? ''}
@@ -179,6 +179,14 @@ export function FileMappingRow({
                   }
                 />
               </Group>
+            )}
+
+            {isSeries && draft.season === 0 && (
+              <Text size="xs" c="dimmed" style={{ flex: '1 1 100%' }}>
+                {t('fileMapping.specialHint', {
+                  defaultValue: 'Season 0 is specials: Sonarr files this with the series specials.',
+                })}
+              </Text>
             )}
           </Group>
         )}

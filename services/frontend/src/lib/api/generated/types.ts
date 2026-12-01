@@ -1463,6 +1463,7 @@ export interface components {
              * @enum {string}
              */
             mapping_type: "series";
+            /** @description Season 0 is Sonarr's specials. */
             season: number;
             episode: number;
         };

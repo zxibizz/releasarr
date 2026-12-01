@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A file can be mapped to a special.** The mapping editor takes season 0, Sonarr's specials,
+  on any request of the series, so an OVA shipped inside a season pack is filed with the
+  series' specials instead of over a regular episode. No specials request is needed.
+
 ## [0.14.3] - 2026-11-29
 
 ### Fixed

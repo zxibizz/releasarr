@@ -112,6 +112,41 @@ def test_existing_season_and_episode_numbers_are_preserved() -> None:
     assert files[0].mapping == manual
 
 
+def test_a_special_mapped_by_hand_stays_on_the_season_request() -> None:
+    """An OVA inside a season pack goes to season 0 even with no specials request."""
+
+    def stored(season: int, episode: int) -> ReleaseFileMapping:
+        return ReleaseFileMapping(
+            mapping_type=MediaType.SERIES,
+            request_id="req-3",
+            request_title="Avatar - Season 3",
+            season=season,
+            episode=episode,
+        )
+
+    files = [
+        make_file("a", "Avatar III/[Group] Avatar - OVA [1080p].mkv", mapping=stored(0, 3)),
+        make_file("b", "Avatar III/[Group] Avatar III - 01 [1080p].mkv", mapping=stored(3, 1)),
+        make_file("c", "Avatar III/[Group] Avatar III - 02 [1080p].mkv", mapping=stored(3, 2)),
+    ]
+
+    updates = ReleaseFileMatcher().autocomplete(files, [make_request("req-3", 3)])
+
+    assert updates == []
+    assert placements(files) == [("req-3", 0, 3), ("req-3", 3, 1), ("req-3", 3, 2)]
+
+
+def test_a_folder_of_named_specials_still_numbers_on() -> None:
+    files = [
+        make_file("a", "Avatar/Specials/Avatar.S00E01.mkv"),
+        make_file("b", "Avatar/Specials/Avatar.Unaired.Pilot.mkv"),
+    ]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-0", 0), make_request("req-1", 1)])
+
+    assert placements(files) == [("req-0", 0, 1), ("req-0", 0, 2)]
+
+
 def test_episode_numbers_continue_sequentially_within_a_season_folder() -> None:
     files = [
         make_file("a", "Avatar/Season 2/Avatar.S02E01.mkv"),

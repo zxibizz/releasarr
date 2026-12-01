@@ -126,6 +126,13 @@ to a normalized series title for requests that predate a Sonarr link.
 the user clicked, which is why a proposal for a season other than the one on the page still lands
 on the request owning its own season.
 
+## Specials
+
+Season 0 is Sonarr's specials, and the season input accepts it on any series request: changing a
+row's season never changes its request, so an OVA inside a season pack is saved as `S00Exx` on
+that season's request and the export imports it as the series' special. That is why `toPayload`
+treats only a missing season as blank — a falsy check would quietly drop every special.
+
 ## The automap button
 
 One action, and no request picker: the release already belongs to a request — the one whose page

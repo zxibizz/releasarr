@@ -195,7 +195,8 @@ const toPayload = (file: ReleaseFile, draft: MappingDraft): ReleaseFileMappingIn
 
   if (draft.mappingType === 'series') {
     // Guessing 1 here would persist a wrong episode; leave the file as it is instead.
-    if (!draft.season || !draft.episode) {
+    // Season 0 is Sonarr's specials, so only a missing season counts as blank.
+    if (draft.season === undefined || !draft.episode) {
       return null;
     }
 

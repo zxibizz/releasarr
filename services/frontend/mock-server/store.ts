@@ -957,7 +957,7 @@ export class MockStore {
           };
         } else {
           const season =
-            typeof requestMapping.season === 'number' && requestMapping.season > 0
+            typeof requestMapping.season === 'number' && requestMapping.season >= 0
               ? requestMapping.season
               : 1;
           const episode =
