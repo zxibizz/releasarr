@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-01
+
 ### Added
 
 - **A file can be mapped to a special.** The mapping editor takes season 0, Sonarr's specials,
@@ -219,7 +221,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.14.3...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.15.0
 [0.14.3]: https://github.com/zxibizz/releasarr/releases/tag/v0.14.3
 [0.14.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.14.2
 [0.14.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.14.1
