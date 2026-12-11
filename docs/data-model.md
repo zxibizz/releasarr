@@ -279,8 +279,13 @@ an admin bypasses every flag below unconditionally (`has_permission()` in
 `application/use_cases/auth/permissions.py`). The four `can_access_*` / `can_view_all_requests`
 booleans gate one `Permission` each. `allowed_root_folders` is a JSON list of paths; **empty
 means unrestricted**, not "nothing allowed" — the same convention `RequestScope` and
-`ListRootFoldersUseCase` use. `failed_login_attempts` and `locked_until` back the login lockout
-(`RELEASARR_AUTH_MAX_FAILED_LOGINS` / `RELEASARR_AUTH_LOCKOUT_SECONDS`).
+`ListRootFoldersUseCase` use. `failed_login_attempts`, `failed_logins_since` and `locked_until`
+back the login lockout (`RELEASARR_AUTH_MAX_FAILED_LOGINS` / `RELEASARR_AUTH_LOCKOUT_SECONDS`).
+Failures count within a window as long as the lockout, starting at the first of them
+(`failed_logins_since`); once it has passed, the next failure starts a count of its own. Without
+it a single wrong password after a lockout would start another, and a stranger could keep an
+account closed at the price of one request per lockout. A login clears all three. While the
+lockout lasts, every attempt is refused, the right password included, and none of them extends it.
 
 ### `refresh_tokens`
 
@@ -317,9 +322,26 @@ resolved settings, can notice a change without a restart: both poll the revision
 
 `RequestScope` (`application/use_cases/auth/permissions.py`) is the one thing that decides which
 media requests a caller may see: `unrestricted()` for an admin or `can_view_all_requests`, else
-`owned_by(user.id)`. It is threaded into `MediaRequestRepository.list_requests` as
-`owner_user_id`, and checked after a single-resource fetch via `scope.permits(owner_user_id)`.
+`owned_by(user.id)`. It is threaded into `MediaRequestRepository.list_requests` and
+`ReleaseRepository.list_releases` as `owner_user_id`, and `RequestAccess`
+(`application/use_cases/requests/access.py`) checks it for a single resource.
 An out-of-scope request 404s rather than 403s — a 403 would confirm the row exists.
+
+A release has no owner; it goes by the requests it is linked to:
+
+- **Seen** by a caller who sees at least one of them; otherwise it 404s.
+- **Changed** — paused, remapped, deleted — by a caller who sees it, while none of its requests
+  is another user's. Otherwise it is a 403 `release_shared`, since the caller sees the release
+  anyway. Requests without an owner do not stand in the way: automapping links a season pack to
+  every season's request, and the user who grabbed it has to be able to delete it.
+
+A torrent can back several release rows, so adding one whose info hash belongs to a release the
+caller may not change is refused: deleting the second row would delete the files behind the first.
+
+What a search turned up belongs to the user who searched and the request they searched for
+(`FoundReleases`, in memory, up to 5000 results per user until a restart or a settings change). A
+grab resolves its `release_id` there and nowhere else, so it can only be one the caller was shown,
+and always goes to the request in the path.
 
 ## Enums
 
@@ -365,6 +387,7 @@ one is a four-place change plus a migration.
 | `c3d4e5f6a7b8` | Add `releases.missing_since` |
 | `a1b2c3d4e5f6` | Create `app_settings` |
 | `f8c2d6a4b1e9` | Add `release_files.ignored` |
+| `d7f2b4c8e610` | Add `users.failed_logins_since` |
 
 ## The enum migration trap
 

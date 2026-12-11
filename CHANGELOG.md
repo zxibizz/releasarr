@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A user reaches only their own requests' releases.** Listing, pausing, resuming, remapping and
+  deleting a release, grabbing one, refreshing a request and changing its seasons or episodes
+  checked that the caller was signed in, not whose request it was. Somebody else's request or
+  release now answers 404 everywhere, as it already did when opening a request. A release that
+  serves several users' requests can be seen by each of them and changed only by an admin or
+  somebody with "view all requests" (`release_shared`). Nothing changes for either of those.
+- **Dropping a season somebody else requested is refused** (`seasons_requested_by_others`), as
+  it deletes their request.
+- **A grab goes to the request it was searched for.** Search results were kept in one table for
+  everybody, so a second search for the same title, or the nightly re-grab check, could send a
+  grab to another request. They are now kept per user and request; one found for another
+  request is refused (`release_found_for_another_request`).
+- **A magnet can no longer name every torrent.** A release registered with the info hash `all`
+  would, when deleted, have deleted every torrent in qBittorrent along with its files. Nor can a
+  torrent that belongs to somebody else's release be registered again and deleted through it.
+- **A stranger cannot keep an account locked one attempt at a time.** The failed logins before a
+  lockout kept counting after it, so a single wrong password started the next one. They now
+  expire with the lockout.
+
+### Changed
+
+- **A request created through `POST /requests` belongs to whoever created it**, not to nobody.
+
+### Fixed
+
+- **A grab for a request that does not exist no longer reaches qBittorrent**, where the torrent
+  stayed behind. It answers 404 `request_not_found`; it was a 409 `release_download_conflict`.
+
 ## [0.15.0] - 2026-12-01
 
 ### Added

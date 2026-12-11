@@ -77,9 +77,9 @@ Violating these produces changes that look fine and break something elsewhere.
    [`docs/data-model.md`](docs/data-model.md).
 10. **Every new backend route declares a guard.** `Depends(require_user)`, `require_admin`, or
     `require_permission(Permission.X)` from `src/api/dependencies/auth.py` — never add a router
-    with no dependency and assume it inherits one. A use case that returns a single
-    `media_requests` row must be checked against the caller's `RequestScope` before the row is
-    returned; an out-of-scope row is a 404, not a 403. See
+    with no dependency and assume it inherits one. A route naming a request or a release also
+    declares one from `src/api/dependencies/access.py`, which checks it against the caller's
+    `RequestScope`; an out-of-scope one is a 404, not a 403. See
     [`docs/architecture.md`](docs/architecture.md#authentication-and-authorization).
 11. **Never cache `/api` in the service worker.** There is no `runtimeCaching` block today, and
     adding one looks harmless and is not: every response is authenticated and the refresh cookie

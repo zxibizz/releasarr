@@ -80,10 +80,28 @@ Principal = Depends(require_user)` and checks `principal.is_admin` / `principal.
 
 Ownership follows the same principal: `RequestScope.for_user(principal.user)` is `unrestricted()`
 for an admin or anyone with `view_all_requests`, otherwise `owned_by(user.id)`. Pass
-`scope.owner_user_id` into `ListRequestsOptions`, and for a single-resource route, only pay for
-the extra fetch needed to check ownership when `principal.scope.is_restricted` — an unrestricted
-caller (the common case) makes one repository call, not two. An out-of-scope request raises the
-same `MediaRequestNotFoundError` as a truly missing one: a 403 would confirm the row exists.
+`scope.owner_user_id` into `ListRequestsOptions` and `ListReleasesOptions`. A route naming one
+request or release declares a guard from `src/api/dependencies/access.py`:
+
+```python
+@router.delete("/{requestId}", dependencies=[Depends(require_request_change)], ...)
+```
+
+| Guard | For |
+| --- | --- |
+| `require_visible_request` / `require_visible_release` | reading what the path names |
+| `require_request_change` / `require_release_change` | changing it, or anything started through it |
+
+The rules themselves are in one class, `RequestAccess`
+(`src/application/use_cases/requests/access.py`), which a route also asks directly when the
+request arrives some other way: `request_id` of a search, `request_ids` of a registered release,
+the targets of a file mapping. The guards skip the extra fetch for an unrestricted caller, who
+makes one repository call, not two. `tests/api/test_request_ownership.py` fails on a route with
+`{requestId}` or `{releaseId}` in its path and no guard.
+
+The two kinds of guard go by two scopes, `principal.scope` and `principal.change_scope`
+(`RequestScope.for_changes`). They are the same today: `view_all_requests` lets a user change
+what it shows them. They are kept apart so that narrowing it to reading is one line.
 
 Root-folder restriction works the same way: `allowed_root_folders(principal.user)` returns
 `None` for an unrestricted caller (including an empty allow-list, which means "no restriction",
