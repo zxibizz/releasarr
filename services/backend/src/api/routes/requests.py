@@ -164,6 +164,7 @@ GET_REQUEST_RESPONSES = error_responses(
 UPDATE_REQUEST_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request body.",
+        status.HTTP_403_FORBIDDEN: "A field is for an admin, or whoever may see all requests.",
         status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: "The series already has a request for that season.",
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for at least one field.",
