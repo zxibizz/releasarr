@@ -37,6 +37,7 @@ export type RootFolder = Schemas['RootFolder'];
 export type RootFoldersResponse = Schemas['RootFoldersResponse'];
 export type AddRequestPayload = Schemas['AddRequestPayload'];
 export type AddRequestResponse = Schemas['AddRequestResponse'];
+export type SkippedMedia = Schemas['SkippedMedia'];
 export type UpdateSeasonsPayload = Schemas['UpdateSeasonsPayload'];
 export type LibraryFolder = Schemas['LibraryFolder'];
 export type MoveLibraryFolderPayload = Schemas['MoveLibraryFolderPayload'];

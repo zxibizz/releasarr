@@ -119,8 +119,7 @@ const stubRoutes = ({
     if (path === '/discover/requests') {
       return Promise.resolve({
         requests: [],
-        requested_by_others: false,
-        seasons_requested_by_others: [],
+        skipped: [],
         ...added,
       } as never);
     }
@@ -417,17 +416,25 @@ describe('AddRequestPage', () => {
       expect(await addMovie({ requests })).toEqual([['Added 1 request', 'teal']]);
     });
 
-    it('does not pass a request of somebody else off as done', async () => {
-      expect(await addMovie({ requested_by_others: true })).toEqual([
-        ['Another user has already requested this', 'yellow'],
-      ]);
+    it.each([
+      ['already_in_library', 'This is already in the library'],
+      ['already_requested', 'This has already been requested'],
+    ] as const)('does not pass off as done what was %s', async (reason, message) => {
+      const skipped = [{ season_number: null, reason }];
+
+      expect(await addMovie({ skipped })).toEqual([[message, 'yellow']]);
     });
 
-    it('tells the seasons of somebody else from those it added', async () => {
-      const added = { requests, requested_by_others: true, seasons_requested_by_others: [2, 4] };
+    it('tells the seasons it skipped from those it added', async () => {
+      const skipped: AddRequestResponse['skipped'] = [
+        { season_number: 0, reason: 'already_requested' },
+        { season_number: 2, reason: 'already_in_library' },
+        { season_number: 4, reason: 'already_requested' },
+      ];
 
-      expect(await addMovie(added)).toEqual([
-        ['Seasons another user has already requested: 2, 4', 'yellow'],
+      expect(await addMovie({ requests, skipped })).toEqual([
+        ['Seasons already in the library: 2', 'yellow'],
+        ['Seasons already requested: 0, 4', 'yellow'],
         ['Added 1 request', 'teal'],
       ]);
     });
@@ -436,8 +443,12 @@ describe('AddRequestPage', () => {
       await act(async () => {
         await i18n.changeLanguage('ru');
       });
-      expect(i18n.t('discover.requestedByOthers')).toBe('Это уже запросил другой пользователь');
-      expect(i18n.t('discover.seasonsRequestedByOthers', { seasons: '2, 4' })).toContain('2, 4');
+      const say = (key: string) => i18n.t(`discover.skipped.${key}`, { seasons: '2, 4' });
+
+      expect(say('already_in_library')).toBe('Это уже есть в библиотеке');
+      expect(say('already_requested')).toBe('Это уже запрошено');
+      expect(say('seasons_already_in_library')).toBe('Сезоны, которые уже есть в библиотеке: 2, 4');
+      expect(say('seasons_already_requested')).toBe('Сезоны, которые уже запрошены: 2, 4');
     });
   });
 

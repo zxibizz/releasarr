@@ -476,8 +476,12 @@ export const resources = {
         added_one: 'Added {{count}} request',
         added_other: 'Added {{count}} requests',
         monitoringUpdated: 'Monitoring updated',
-        requestedByOthers: 'Another user has already requested this',
-        seasonsRequestedByOthers: 'Seasons another user has already requested: {{seasons}}',
+        skipped: {
+          already_in_library: 'This is already in the library',
+          already_requested: 'This has already been requested',
+          seasons_already_in_library: 'Seasons already in the library: {{seasons}}',
+          seasons_already_requested: 'Seasons already requested: {{seasons}}',
+        },
         addFailed: 'Failed to add request',
         empty: {
           title: 'No matches found',
@@ -1695,8 +1699,12 @@ export const resources = {
         added_many: 'Добавлено {{count}} запросов',
         added_other: 'Добавлено {{count}} запросов',
         monitoringUpdated: 'Отслеживание обновлено',
-        requestedByOthers: 'Это уже запросил другой пользователь',
-        seasonsRequestedByOthers: 'Сезоны, которые уже запросил другой пользователь: {{seasons}}',
+        skipped: {
+          already_in_library: 'Это уже есть в библиотеке',
+          already_requested: 'Это уже запрошено',
+          seasons_already_in_library: 'Сезоны, которые уже есть в библиотеке: {{seasons}}',
+          seasons_already_requested: 'Сезоны, которые уже запрошены: {{seasons}}',
+        },
         addFailed: 'Не удалось добавить запрос',
         empty: {
           title: 'Ничего не найдено',

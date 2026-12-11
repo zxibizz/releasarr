@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { discoverApi } from '@/features/discover/api';
 import { discoverKeys } from '@/features/discover/keys';
 import { requestKeys } from '@/features/requests/queries';
-import type { AddRequestPayload, MediaType } from '@/types';
+import type { AddRequestPayload, MediaType, SkippedMedia } from '@/types';
 import { getErrorMessage } from '@/utils/errors';
 
 export { discoverKeys };
@@ -48,6 +48,8 @@ export function useRootFolders(type: MediaType, options: { enabled?: boolean } =
   });
 }
 
+const skipReasons: SkippedMedia['reason'][] = ['already_in_library', 'already_requested'];
+
 export function useAddRequest() {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
@@ -55,24 +57,23 @@ export function useAddRequest() {
   return useMutation({
     mutationFn: (payload: AddRequestPayload) => discoverApi.addRequest(payload),
     onSuccess: (response) => {
-      if (response.requested_by_others) {
-        // Nothing came of this part: the request is somebody else's, and the
-        // server left it as it was.
-        const seasons = response.seasons_requested_by_others;
+      // Nothing came of these: they have a request the caller may not change,
+      // and the server left it as it was.
+      for (const reason of skipReasons) {
+        const skipped = response.skipped.filter((item) => item.reason === reason);
+        if (skipped.length === 0) {
+          continue;
+        }
+        const seasons = skipped.flatMap(({ season_number: season }) => season ?? []);
         notifications.show({
           message:
             seasons.length === 0
-              ? t('discover.requestedByOthers', {
-                  defaultValue: 'Another user has already requested this',
-                })
-              : t('discover.seasonsRequestedByOthers', {
-                  seasons: seasons.join(', '),
-                  defaultValue: 'Seasons another user has already requested: {{seasons}}',
-                }),
+              ? t(`discover.skipped.${reason}`)
+              : t(`discover.skipped.seasons_${reason}`, { seasons: seasons.join(', ') }),
           color: 'yellow',
         });
       }
-      if (response.requests.length > 0 || !response.requested_by_others) {
+      if (response.requests.length > 0 || response.skipped.length === 0) {
         notifications.show({
           // A series whose every season is already covered is added for its
           // future-seasons setting alone, and comes back with no request to
