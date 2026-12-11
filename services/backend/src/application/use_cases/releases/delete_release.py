@@ -5,6 +5,7 @@ from __future__ import annotations
 from src.application.interfaces.releases import ReleaseDownloadService, ReleaseRepository
 from src.application.interfaces.request_warnings import RequestWarningRepository
 from src.application.use_cases.releases.exceptions import ReleaseNotFoundError
+from src.application.use_cases.releases.torrent_removal import delete_torrent_if_unused
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent
@@ -28,21 +29,16 @@ class DeleteReleaseUseCase:
 
     async def execute(self, release_id: str) -> None:
         release = await self._repository.get_release(release_id)
-        if release:
-            try:
-                await self._download_service.delete_download(release.info_hash)
-            except Exception:
-                self._logger.warning(
-                    "Failed to delete release from downloader",
-                    release_id=release_id,
-                    info_hash=release.info_hash,
-                )
-
         deleted = await self._repository.delete_release(release_id)
         if not deleted:
             raise ReleaseNotFoundError(release_id)
 
         if release:
+            await delete_torrent_if_unused(
+                release,
+                repository=self._repository,
+                download_service=self._download_service,
+            )
             await self._settle_requests(release.id, release.request_ids)
 
     async def _settle_requests(self, release_id: str, request_ids: list[str]) -> None:

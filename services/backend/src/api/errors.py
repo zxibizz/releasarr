@@ -49,6 +49,7 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseNotFoundError,
     ReleaseTorrentUnavailableError,
     SharedReleaseError,
+    TorrentTakenError,
 )
 from src.application.use_cases.requests.exceptions import (
     EmptyUpdatePayloadError,
@@ -90,6 +91,7 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
         status.HTTP_409_CONFLICT,
         "release_found_for_another_request",
     ),
+    TorrentTakenError: (status.HTTP_409_CONFLICT, "torrent_taken"),
     # Not the 404 of a release out of sight: the caller sees this one, they only
     # may not change it.
     SharedReleaseError: (status.HTTP_403_FORBIDDEN, "release_shared"),

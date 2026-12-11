@@ -7,6 +7,7 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -89,6 +90,10 @@ from tests.fakes import (
     UnusedRequestWarningCalls,
     UnusedSyncJobCalls,
 )
+
+INFO_HASH = "ABC123DEF4567890ABC123DEF4567890ABC123DE"
+MAGNET = f"magnet:?xt=urn:btih:{INFO_HASH}"
+OTHER_MAGNET = f"magnet:?xt=urn:btih:{'1234ABCD' * 5}"
 
 
 def stub_parse_torrent(monkeypatch, info: TorrentInfo) -> None:
@@ -236,6 +241,13 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         wanted = set(request_ids)
         return [record for record in self.releases.values() if wanted & set(record.request_ids)]
+
+    async def get_releases_by_info_hash(self, info_hash: str) -> list[ReleaseRecord]:
+        return [
+            record
+            for record in self.releases.values()
+            if record.info_hash.lower() == info_hash.lower()
+        ]
 
     async def update_file_mappings(
         self,
@@ -590,7 +602,7 @@ async def test_create_release_deduplicates_request_ids() -> None:
     repository = FakeReleaseRepository()
     use_case = build_create_release_use_case(repository)
     command = CreateReleaseCommand(
-        magnet_link="magnet:?xt=urn:btih:test",
+        magnet_link=MAGNET,
         request_ids=["req-1", "req-1", "req-2", ""],
         name="Test Release",
         id="rel-test-1",
@@ -607,11 +619,11 @@ async def test_create_release_deduplicates_request_ids() -> None:
 
 @pytest.mark.asyncio
 async def test_create_release_conflict_when_release_exists() -> None:
-    existing = make_release_record("ABC123")
+    existing = make_release_record(INFO_HASH)
     repository = FakeReleaseRepository({existing.id: existing})
     use_case = build_create_release_use_case(repository)
     command = CreateReleaseCommand(
-        magnet_link="magnet:?xt=urn:btih:abc123",
+        magnet_link=MAGNET,
         request_ids=["req-1"],
     )
 
@@ -624,20 +636,20 @@ async def test_create_release_derives_id_and_name_from_magnet() -> None:
     repository = FakeReleaseRepository()
     use_case = build_create_release_use_case(repository)
     command = CreateReleaseCommand(
-        magnet_link="magnet:?xt=urn:btih:deadbeef&dn=Cool+Release",
+        magnet_link=f"{MAGNET}&dn=Cool+Release",
         request_ids=["req-1"],
     )
 
     await use_case.execute(command)
 
     assert repository.last_created is not None
-    assert repository.last_created.id == "DEADBEEF"
+    assert repository.last_created.id == INFO_HASH
     assert repository.last_created.name == "Cool Release"
     repository = FakeReleaseRepository()
     use_case = build_create_release_use_case(repository)
 
     command = CreateReleaseCommand(
-        magnet_link="magnet:?xt=urn:btih:test",
+        magnet_link=MAGNET,
         request_ids=[],
         name="Test Release",
         id="rel-test-2",
@@ -1015,7 +1027,7 @@ async def test_queue_release_download_returns_operation() -> None:
         release_id="rel-1",
         release_name="Release 1",
         size="1 GB",
-        magnet_link="magnet:?xt=urn:btih:ABC123",
+        magnet_link=MAGNET,
         torrent_file_url=None,
         info_url=None,
         seeders=10,
@@ -1033,7 +1045,7 @@ async def test_queue_release_download_returns_operation() -> None:
     result = await use_case.execute(command)
 
     assert result.operation == "queue_download"
-    assert download_service.calls[0][2] == "magnet:?xt=urn:btih:ABC123"
+    assert download_service.calls[0][2] == MAGNET
 
 
 @pytest.mark.asyncio
@@ -1044,7 +1056,7 @@ async def test_queue_release_download_reports_failure() -> None:
         release_id="rel-1",
         release_name="Release 1",
         size="1 GB",
-        magnet_link="magnet:?xt=urn:btih:ABC123",
+        magnet_link=MAGNET,
         torrent_file_url=None,
         info_url=None,
         seeders=10,
@@ -1071,7 +1083,7 @@ async def test_queue_release_download_creates_release_from_search() -> None:
         release_id="candidate-1",
         release_name="Candidate Release",
         size="1 GB",
-        magnet_link="magnet:?xt=urn:btih:ABC123",
+        magnet_link=MAGNET,
         torrent_file_url=None,
         info_url="https://tracker.example/candidate-1",
         seeders=10,
@@ -1100,7 +1112,7 @@ async def test_queue_release_download_creates_release_from_search() -> None:
     assert repository.last_created.search_query == "Example Query"
     created_release_id = download_service.calls[0][1]
     assert created_release_id in repository.releases
-    assert download_service.calls[0][2] == "magnet:?xt=urn:btih:ABC123"
+    assert download_service.calls[0][2] == MAGNET
     assert download_service.calls[0][3] is None
 
 
@@ -1143,7 +1155,7 @@ async def test_queue_release_download_uses_torrent_file(monkeypatch) -> None:
 
     stub_parse_torrent(
         monkeypatch,
-        TorrentInfo(magnet_link="magnet:?xt=urn:btih:DUMMYHASH", name="Dummy", files=[]),
+        TorrentInfo(magnet_link=MAGNET, name="Dummy", files=[]),
     )
 
     use_case = build_queue_download_use_case(repository, download_service, search_service)
@@ -1154,7 +1166,7 @@ async def test_queue_release_download_uses_torrent_file(monkeypatch) -> None:
     result = await use_case.execute(command)
 
     assert result.operation == "queue_download"
-    assert download_service.calls[0][2] == "magnet:?xt=urn:btih:DUMMYHASH"
+    assert download_service.calls[0][2] == MAGNET
     assert download_service.calls[0][3] == b"torrent-data"
 
 
@@ -1174,9 +1186,7 @@ async def test_queue_release_download_follows_a_magnet_link_through_prowlarr() -
     candidate = _prowlarr_candidate(torrent=PROWLARR_TORRENT, magnet=PROWLARR_MAGNET)
     search_service = FakeSearchService(
         ReleaseSearchResults(results=[candidate], query="q", total_results=1),
-        downloads={
-            PROWLARR_MAGNET: FetchedDownload(magnet_link="magnet:?xt=urn:btih:FROMPROWLARR")
-        },
+        downloads={PROWLARR_MAGNET: FetchedDownload(magnet_link=OTHER_MAGNET)},
     )
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
@@ -1185,10 +1195,10 @@ async def test_queue_release_download_follows_a_magnet_link_through_prowlarr() -
     )
 
     assert search_service.fetched == [PROWLARR_TORRENT, PROWLARR_MAGNET]
-    assert download_service.calls[0][2] == "magnet:?xt=urn:btih:FROMPROWLARR"
+    assert download_service.calls[0][2] == OTHER_MAGNET
     assert download_service.calls[0][3] is None
     assert repository.last_created is not None
-    assert repository.last_created.magnet_link == "magnet:?xt=urn:btih:FROMPROWLARR"
+    assert repository.last_created.magnet_link == OTHER_MAGNET
 
 
 @pytest.mark.asyncio
@@ -1198,7 +1208,7 @@ async def test_queue_release_download_takes_the_magnet_a_torrent_link_answers_wi
     candidate = _prowlarr_candidate(torrent=PROWLARR_TORRENT, magnet=None)
     search_service = FakeSearchService(
         ReleaseSearchResults(results=[candidate], query="q", total_results=1),
-        downloads={PROWLARR_TORRENT: FetchedDownload(magnet_link="magnet:?xt=urn:btih:REDIRECT")},
+        downloads={PROWLARR_TORRENT: FetchedDownload(magnet_link=OTHER_MAGNET)},
     )
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
@@ -1206,7 +1216,7 @@ async def test_queue_release_download_takes_the_magnet_a_torrent_link_answers_wi
         QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="candidate-p")
     )
 
-    assert download_service.calls[0][2] == "magnet:?xt=urn:btih:REDIRECT"
+    assert download_service.calls[0][2] == OTHER_MAGNET
 
 
 @pytest.mark.asyncio
@@ -1285,7 +1295,7 @@ async def test_queue_release_download_maps_files_on_grab(monkeypatch) -> None:
     stub_parse_torrent(
         monkeypatch,
         TorrentInfo(
-            magnet_link="magnet:?xt=urn:btih:DUMMYHASH",
+            magnet_link=MAGNET,
             name="Avatar.The.Last.Airbender.S01.1080p.BluRay.x264",
             files=[
                 TorrentFileInfo(name="Avatar/Avatar.S01E01.mkv", size_bytes=2048),
@@ -1325,7 +1335,7 @@ def _candidate(release_id: str, request_id: str) -> ReleaseSearchResultRecord:
         release_id=release_id,
         release_name="Release",
         size="1 GB",
-        magnet_link="magnet:?xt=urn:btih:ABC123",
+        magnet_link=MAGNET,
         torrent_file_url=None,
         info_url=None,
         seeders=10,
@@ -1404,6 +1414,68 @@ async def test_queue_release_download_replace_deletes_exclusive_release() -> Non
     assert "rel-existing" not in repository.releases
     assert download_service.deleted == [existing.info_hash]
     assert "candidate-1" in repository.releases
+
+
+@pytest.mark.parametrize("spelling", [str.lower, str.upper])
+@pytest.mark.asyncio
+async def test_queue_release_download_replace_keeps_a_torrent_another_release_has(spelling) -> None:
+    """The tracker's copy of the torrent being replaced is that very torrent."""
+
+    existing = make_release_record("rel-existing", request_ids=["req-1"])
+    another = make_release_record("rel-another", request_ids=["req-2"])
+    another.info_hash = spelling(existing.info_hash)
+    repository = FakeReleaseRepository({existing.id: existing, another.id: another})
+    download_service = FakeDownloadService()
+    search_service = _search_service_for(_candidate("candidate-1", "req-1"))
+    replacer = build_existing_release_replacer(repository, download_service)
+    use_case = build_queue_download_use_case(
+        repository, download_service, search_service, existing_release_replacer=replacer
+    )
+
+    await use_case.execute(
+        QueueReleaseDownloadCommand(
+            user_id="user-1",
+            request_id="req-1",
+            release_id="candidate-1",
+            existing_releases=ExistingReleasesAction.REPLACE,
+        )
+    )
+
+    assert set(repository.releases) == {"rel-another", "candidate-1"}
+    assert download_service.deleted == []
+
+
+@pytest.mark.asyncio
+async def test_delete_release_keeps_the_torrent_until_the_last_release_of_it_goes() -> None:
+    first, second = make_release_record("rel-1"), make_release_record("rel-2")
+    second.info_hash = first.info_hash
+    repository = FakeReleaseRepository({first.id: first, second.id: second})
+    download_service = FakeDownloadService()
+    use_case = build_delete_release_use_case(repository, download_service)
+
+    await use_case.execute("rel-1")
+    assert download_service.deleted == []
+
+    await use_case.execute("rel-2")
+    assert download_service.deleted == [first.info_hash]
+    assert repository.releases == {}
+
+
+@pytest.mark.asyncio
+async def test_delete_release_keeps_the_torrent_when_it_cannot_tell_who_else_has_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = make_release_record("rel-1")
+    repository = FakeReleaseRepository({release.id: release})
+    monkeypatch.setattr(
+        repository, "get_releases_by_info_hash", AsyncMock(side_effect=RuntimeError("database"))
+    )
+    download_service = FakeDownloadService()
+
+    await build_delete_release_use_case(repository, download_service).execute("rel-1")
+
+    assert repository.releases == {}
+    assert download_service.deleted == []
 
 
 @pytest.mark.asyncio
@@ -1534,7 +1606,7 @@ def _result(release_id: str, *, seeders: int) -> ReleaseSearchResultRecord:
         release_id=release_id,
         release_name=release_id,
         size="1 GB",
-        magnet_link="magnet:?xt=urn:btih:test",
+        magnet_link=MAGNET,
         torrent_file_url=None,
         info_url=None,
         seeders=seeders,

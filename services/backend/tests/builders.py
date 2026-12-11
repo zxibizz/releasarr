@@ -70,7 +70,6 @@ def stub_request_access() -> RequestAccess:
     """A `RequestAccess` double that lets the caller reach everything."""
 
     access = create_autospec(RequestAccess, instance=True)
-    access.torrent_is_taken.return_value = False
     access.visible_requests.side_effect = lambda scope, request_ids: set(request_ids)
     return access
 

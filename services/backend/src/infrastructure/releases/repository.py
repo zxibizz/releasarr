@@ -158,12 +158,18 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             release = await session.get(
                 models.Release,
                 release_id,
-                options=[selectinload(models.Release.requests)],
+                options=[selectinload(models.Release.files), selectinload(models.Release.requests)],
             )
             if release is None:
                 return False
             remaining = [req for req in release.requests if req.id != request_id]
             release.requests = remaining
+            for file in release.files:
+                if file.mapped_request_id == request_id:
+                    # Left out rather than only unmapped: automapping would read
+                    # that as a gap, and link the request straight back.
+                    self._clear_mapping(file)
+                    file.ignored = True
             await session.flush()
             return True
 
@@ -232,11 +238,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 else:
                     file.ignored = update.ignored and mapping is None
                 if mapping is None:
-                    file.mapping_type = None
-                    file.mapped_request_id = None
-                    file.mapped_request_title = None
-                    file.season = None
-                    file.episode = None
+                    self._clear_mapping(file)
                 else:
                     file.mapping_type = mapping.mapping_type
                     file.mapped_request_id = mapping.request_id
@@ -401,6 +403,14 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                     setattr(release, key, value)
 
             return True
+
+    @staticmethod
+    def _clear_mapping(file: models.ReleaseFile) -> None:
+        file.mapping_type = None
+        file.mapped_request_id = None
+        file.mapped_request_title = None
+        file.season = None
+        file.episode = None
 
     async def _load_requests(
         self,

@@ -280,7 +280,8 @@ class ReleaseRepository(Protocol):
         """Detach a request from a release without touching the release itself.
 
         Used when replacing a request's releases: a release shared with other
-        requests must survive, only the link to this one goes.
+        requests must survive, only the link to this one goes - and the files
+        mapped to it are left out of the release from then on.
         """
 
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:

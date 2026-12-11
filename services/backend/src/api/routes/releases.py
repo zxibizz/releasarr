@@ -178,7 +178,7 @@ def _refresh_use_case(
 _SERVER_ERROR = "Unexpected server error."
 _QBITTORRENT_NOT_CONFIGURED = "qBittorrent is not configured."
 _PROWLARR_NOT_CONFIGURED = "Prowlarr is not configured."
-_RELEASE_SHARED = "Another user's request shares the release."
+_RELEASE_SHARED = "Another user's request shares the release or its torrent."
 
 RELEASE_LIST_RESPONSES = error_responses(
     {
@@ -191,7 +191,9 @@ CREATE_RELEASE_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request payload.",
         status.HTTP_404_NOT_FOUND: "Request not found.",
-        status.HTTP_409_CONFLICT: "A release with the same identifier already exists.",
+        status.HTTP_409_CONFLICT: (
+            "A release with the same identifier already exists, or the torrent is taken."
+        ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
@@ -292,7 +294,8 @@ QUEUE_DOWNLOAD_RESPONSES = error_responses(
         status.HTTP_404_NOT_FOUND: "Request not found, or no such result in the caller's searches.",
         status.HTTP_409_CONFLICT: (
             "Request already has an active download, or already has releases and "
-            "existing_releases was not supplied, or the release was found for another request."
+            "existing_releases was not supplied, or the release was found for another "
+            "request, or its torrent is taken."
         ),
         status.HTTP_503_SERVICE_UNAVAILABLE: ("Prowlarr or qBittorrent is not configured."),
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
@@ -304,8 +307,8 @@ MANUAL_RELEASE_RESPONSES = error_responses(
         status.HTTP_400_BAD_REQUEST: "Unreadable torrent file or magnet link.",
         status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: (
-            "The release is already registered, or the request already has releases "
-            "and existing_releases was not supplied."
+            "The release is already registered, or its torrent is taken, or the request "
+            "already has releases and existing_releases was not supplied."
         ),
         status.HTTP_503_SERVICE_UNAVAILABLE: _QBITTORRENT_NOT_CONFIGURED,
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
@@ -725,8 +728,9 @@ async def update_file_mappings(
 ) -> SuccessResponse:
     command = _build_update_command(decode_release_id(release_id), payload)
     if principal.change_scope.is_restricted:
-        targets = [file.request_id for file in command.files if file.request_id]
-        await access.require_mapping(principal.change_scope, command.release_id, targets)
+        targets = {file.file_id: file.request_id for file in command.files if file.request_id}
+        kept = await access.require_mapping(principal.change_scope, command.release_id, targets)
+        command.files = [file for file in command.files if file.file_id not in kept]
     try:
         await update_use_case.execute(command)
     except ValueError as exc:

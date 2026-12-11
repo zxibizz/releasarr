@@ -284,6 +284,9 @@ class UnusedReleaseRepositoryCalls:
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         raise NotImplementedError
 
+    async def get_releases_by_info_hash(self, info_hash: str) -> list[ReleaseRecord]:
+        raise NotImplementedError
+
     async def list_request_ids_with_releases(self) -> list[str]:
         raise NotImplementedError
 

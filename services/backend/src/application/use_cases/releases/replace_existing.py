@@ -8,6 +8,7 @@ from src.application.interfaces.releases import (
     ReleaseRepository,
 )
 from src.application.interfaces.request_warnings import RequestWarningRepository
+from src.application.use_cases.releases.torrent_removal import delete_torrent_if_unused
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent
@@ -19,8 +20,10 @@ class ExistingReleaseReplacer:
     """Apply the user's keep/replace decision to a request's existing releases.
 
     A release grabbed only for this request is torn down entirely, torrent
-    included. A release shared with other requests (a multi-season pack) only
-    loses its link to this one - the other requests still need it.
+    included unless another release has the same one - which the new grab itself
+    can be, when it is the old torrent found on another indexer. A release shared
+    with other requests (a multi-season pack) only loses its link to this one -
+    the other requests still need it.
     """
 
     def __init__(
@@ -49,16 +52,10 @@ class ExistingReleaseReplacer:
                 await self._clear_unlinked(request_id, release.id)
 
     async def _delete(self, release: ReleaseRecord) -> None:
-        try:
-            await self._download_service.delete_download(release.info_hash)
-        except Exception as exc:  # pragma: no cover - defensive
-            _logger.warning(
-                "Failed to delete replaced release from downloader",
-                release_id=release.id,
-                info_hash=release.info_hash,
-                error=str(exc),
-            )
         await self._repository.delete_release(release.id)
+        await delete_torrent_if_unused(
+            release, repository=self._repository, download_service=self._download_service
+        )
         await self._clear_deleted(release)
 
     async def _clear_unlinked(self, request_id: str, release_id: str) -> None:

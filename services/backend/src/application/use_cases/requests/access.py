@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from src.application.interfaces.media_requests import MediaRequestRepository
 from src.application.interfaces.releases import ReleaseRecord, ReleaseRepository
@@ -10,6 +10,7 @@ from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.releases.exceptions import (
     ReleaseNotFoundError,
     SharedReleaseError,
+    TorrentTakenError,
 )
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 
@@ -61,10 +62,15 @@ class RequestAccess:
         return release
 
     async def require_release_change(self, scope: RequestScope, release_id: str) -> ReleaseRecord:
-        """As ``require_release``, and raise if another user's request shares it."""
+        """As ``require_release``, and raise if another user's request shares it.
+
+        Sharing the torrent is sharing it as well, through whichever release:
+        pausing or deleting one stops the download of the other.
+        """
 
         release = await self.require_release(scope, release_id)
-        if not self._changes(scope, release):
+        same_torrent = await self._releases.get_releases_by_info_hash(release.info_hash)
+        if not all(self._changes(scope, sharing) for sharing in (release, *same_torrent)):
             raise SharedReleaseError(release_id)
         return release
 
@@ -82,17 +88,27 @@ class RequestAccess:
         return (ids & set(release.request_ids)) | await self.visible_requests(scope, ids)
 
     async def require_mapping(
-        self, scope: RequestScope, release_id: str, request_ids: Iterable[str]
-    ) -> None:
-        """Raise unless every one of the requests is open to the release's files."""
+        self, scope: RequestScope, release_id: str, targets: Mapping[str, str]
+    ) -> set[str]:
+        """Raise unless every file may be mapped to the request it is to go to.
 
-        ids = set(request_ids)
-        hidden = ids - await self.mappable_requests(scope, release_id, ids)
-        if hidden:
-            raise MediaRequestNotFoundError(min(hidden))
+        ``targets`` is request ids by file id. Returns the files to leave as they
+        are: ones the form sends back with a mapping they have had since before
+        the release was unlinked from that request. Refusing those would refuse
+        the whole form, and saving them would link the request again.
+        """
 
-    async def torrent_is_taken(self, scope: RequestScope, info_hash: str) -> bool:
-        """Whether the torrent backs a release the caller may not change.
+        release = await self.require_release(scope, release_id)
+        mappable = await self.mappable_requests(scope, release_id, targets.values())
+        mapped = {file.id: file.mapping.request_id for file in release.files if file.mapping}
+        hidden = {file: target for file, target in targets.items() if target not in mappable}
+        for file_id, target in hidden.items():
+            if mapped.get(file_id) != target:
+                raise MediaRequestNotFoundError(target)
+        return set(hidden)
+
+    async def require_free_torrent(self, scope: RequestScope, info_hash: str) -> None:
+        """Raise if the torrent backs a release the caller may not change.
 
         Releases are told apart by id, while qBittorrent only knows the hash.
         Without this a caller could register someone else's torrent as a release
@@ -100,11 +116,10 @@ class RequestAccess:
         """
 
         if not scope.is_restricted:
-            return False
-        return any(
-            not (self._sees(scope, release) and self._changes(scope, release))
-            for release in await self._releases.get_releases_by_info_hash(info_hash)
-        )
+            return
+        for release in await self._releases.get_releases_by_info_hash(info_hash):
+            if not (self._sees(scope, release) and self._changes(scope, release)):
+                raise TorrentTakenError(info_hash)
 
     @staticmethod
     def _sees(scope: RequestScope, release: ReleaseRecord) -> bool:

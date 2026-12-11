@@ -93,9 +93,8 @@ class QueueManualReleaseUseCase:
         # request that turns out not to exist would be nobody's.
         await self._access.require_request(command.scope, command.request_id)
 
+        await self._access.require_free_torrent(command.scope, release_id)
         if await self._repository.get_release(release_id) is not None:
-            raise ReleaseDownloadConflictError(command.request_id, release_id)
-        if await self._access.torrent_is_taken(command.scope, release_id):
             raise ReleaseDownloadConflictError(command.request_id, release_id)
 
         # A new grab must not silently pile onto whatever this request already

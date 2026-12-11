@@ -96,6 +96,13 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
         wanted = set(request_ids)
         return [record for record in self.releases.values() if wanted & set(record.request_ids)]
 
+    async def get_releases_by_info_hash(self, info_hash: str) -> list[ReleaseRecord]:
+        return [
+            record
+            for record in self.releases.values()
+            if record.info_hash.lower() == info_hash.lower()
+        ]
+
     async def create_release(self, data: CreateReleaseData) -> ReleaseRecord:
         self.last_created = data
         record = make_release_record(data)

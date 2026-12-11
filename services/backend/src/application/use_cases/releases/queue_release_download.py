@@ -142,10 +142,9 @@ class QueueReleaseDownloadUseCase:
                 )
 
             magnet_link, torrent_bytes, torrent = await self._read_candidate(candidate, request_id)
-            if await self._access.torrent_is_taken(
+            await self._access.require_free_torrent(
                 command.scope, parse_magnet(magnet_link).info_hash
-            ):
-                raise ReleaseDownloadConflictError(request_id, command.release_id)
+            )
             try:
                 queued = await self._download_service.queue_download(
                     request_id,

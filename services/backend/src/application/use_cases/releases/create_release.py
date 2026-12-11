@@ -39,9 +39,8 @@ class CreateReleaseUseCase:
         magnet = parse_magnet(command.magnet_link)
         release_id = command.id or magnet.info_hash
 
+        await self._access.require_free_torrent(command.scope, magnet.info_hash)
         if await self._repository.get_release(release_id) is not None:
-            raise ReleaseConflictError(release_id)
-        if await self._access.torrent_is_taken(command.scope, magnet.info_hash):
             raise ReleaseConflictError(release_id)
 
         data = CreateReleaseData(

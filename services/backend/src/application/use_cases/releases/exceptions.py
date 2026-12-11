@@ -86,6 +86,15 @@ class SharedReleaseError(RuntimeError):
         self.release_id = release_id
 
 
+class TorrentTakenError(RuntimeError):
+    """Raised when a torrent already backs a release the caller may not change."""
+
+    def __init__(self, info_hash: str):
+        message = f"Torrent '{info_hash}' already belongs to a release you may not change"
+        super().__init__(message)
+        self.info_hash = info_hash
+
+
 class ReleaseDownloadFailedError(RuntimeError):
     """Raised when a release download fails unexpectedly."""
 
@@ -155,4 +164,5 @@ __all__ = [
     "ReleaseNotFoundError",
     "ReleaseTorrentUnavailableError",
     "SharedReleaseError",
+    "TorrentTakenError",
 ]
