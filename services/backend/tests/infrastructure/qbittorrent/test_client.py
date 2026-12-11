@@ -1,4 +1,4 @@
-"""Tests for the qBittorrent client's category lookup."""
+"""Tests for the qBittorrent client."""
 
 from __future__ import annotations
 
@@ -61,3 +61,24 @@ async def test_list_categories_raises_rather_than_reporting_an_empty_client() ->
 
     with pytest.raises(HttpClientError):
         await _client(httpx.MockTransport(handler)).list_categories()
+
+
+@pytest.mark.parametrize("info_hash", ["all", "ALL", f"{'a' * 40}|{'b' * 40}", ""])
+@pytest.mark.parametrize("action", ["delete_torrent", "pause_torrent", "resume_torrent"])
+@pytest.mark.asyncio
+async def test_a_hash_naming_more_than_one_torrent_never_reaches_qbittorrent(
+    action: str, info_hash: str
+) -> None:
+    """Deleting by ``all`` would take every torrent, releasarr's or not, and its files."""
+
+    paths: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, text="Ok.")
+
+    client = _client(httpx.MockTransport(handler))
+    with pytest.raises(ValueError):
+        await getattr(client, action)(info_hash)
+
+    assert not [path for path in paths if "/torrents/" in path]

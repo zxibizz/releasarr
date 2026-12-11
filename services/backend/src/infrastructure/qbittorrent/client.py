@@ -15,6 +15,20 @@ from src.infrastructure.http import HttpClientError, api_base_url, build_async_c
 _logger = get_logger(LogComponent.INTEGRATION_QBITTORRENT)
 
 
+def _single_hash(info_hash: str) -> str:
+    """The ``hashes`` parameter naming exactly one torrent.
+
+    qBittorrent reads ``all`` as every torrent and ``|`` as a list separator, so
+    a stored hash that is neither has to be made sure of before anything is
+    deleted by it.
+    """
+
+    value = info_hash.lower()
+    if not value.isalnum() or value == "all":
+        raise ValueError(f"'{info_hash}' is not a torrent info hash")
+    return value
+
+
 @dataclass(slots=True)
 class QbittorrentClient:
     """Small wrapper over qBittorrent's Web API."""
@@ -140,7 +154,7 @@ class QbittorrentClient:
     async def _post_hashes(self, paths: Sequence[str], info_hash: str) -> bool:
         """POST to the first of `paths` this qBittorrent has; True on a 200."""
         await self._ensure_login()
-        data = {"hashes": info_hash.lower()}
+        data = {"hashes": _single_hash(info_hash)}
         try:
             for path in paths:
                 response = await self._client.post(path, data=data)
@@ -258,7 +272,7 @@ class QbittorrentClient:
             response = await self._client.post(
                 "/torrents/delete",
                 data={
-                    "hashes": info_hash.lower(),
+                    "hashes": _single_hash(info_hash),
                     "deleteFiles": "true" if delete_files else "false",
                 },
             )
@@ -268,7 +282,7 @@ class QbittorrentClient:
                 response = await self._client.post(
                     "/torrents/delete",
                     data={
-                        "hashes": info_hash.lower(),
+                        "hashes": _single_hash(info_hash),
                         "deleteFiles": "true" if delete_files else "false",
                     },
                 )
