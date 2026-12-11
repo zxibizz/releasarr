@@ -214,6 +214,15 @@ class World:
             [list(radarr.added), list(radarr.monitored)],
         ]
 
+    def without_movie_file(self) -> None:
+        cast(Any, self.container.services.radarr)._catalogue[MOVIE_ID].has_file = False
+
+    def without_files(self, *seasons: int) -> None:
+        """Seasons Sonarr has no file of, which nobody is asking to replace."""
+
+        for season in seasons:
+            self.sonarr._catalogue[SERIES_ID].seasons[season].episode_file_count = 0
+
     async def request_ids(self) -> set[str]:
         records, _ = await self.container.repositories.media_requests.list_requests(
             page=1, per_page=100, status=None, media_type=None
@@ -446,6 +455,8 @@ async def test_a_request_within_reach_works(
         # A series moves whole, so it is hers to move while nobody else asked for it.
         for other in ("req-bob", "req-nobody"):
             await world.container.repositories.media_requests.delete_request(other)
+        # Files left without a request are nobody's to move along either.
+        world.without_files(2, 3)
 
     response = await world.call(user, method, f"/requests/{request_id}{suffix}", body)
 
@@ -1203,6 +1214,7 @@ async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
     """While Sonarr was being waited for, long after it was looked for."""
 
     await world.container.repositories.media_requests.delete_request("req-nobody")
+    world.without_files(3)
     wait = world.sonarr.wait_for_series_episodes
 
     async def wait_while_it_is_requested(*args: Any, **kwargs: Any) -> Any:
@@ -1231,6 +1243,7 @@ async def test_a_season_the_sync_got_to_first_belongs_to_whoever_asked_for_it(
 
     for request_id in REQUESTS:
         await world.container.repositories.media_requests.delete_request(request_id)
+    world.without_files(1, 2, 3)
     wait = world.sonarr.wait_for_series_episodes
 
     async def wait_while_it_syncs(*args: Any, **kwargs: Any) -> Any:
@@ -1255,6 +1268,7 @@ async def test_a_season_requested_twice_at_once_has_one_request(
     """Bob's is created between alice's being looked for and being created."""
 
     await world.container.repositories.media_requests.delete_request("req-nobody")
+    world.without_files(3)
     repository = world.container.repositories.media_requests
     create = type(repository).create_request
 
@@ -1373,7 +1387,7 @@ async def test_a_movie_requested_by_somebody_else_is_shown_without_saying_whose(
         assert await found(user) == (True, "req-movie", "searching")
 
 
-@pytest.mark.parametrize(("user", "season"), [("alice", 2), ("alice", 3), ("admin", 2)])
+@pytest.mark.parametrize(("user", "season"), [("viewer", 2), ("admin", 3), ("admin", 2)])
 @pytest.mark.asyncio
 async def test_a_request_is_not_moved_to_a_season_that_has_one(
     world: World, user: str, season: int
@@ -1390,7 +1404,7 @@ async def test_a_request_is_not_moved_to_a_season_that_has_one(
 @pytest.mark.parametrize("season", [1, 4])
 @pytest.mark.asyncio
 async def test_a_request_can_be_moved_to_a_season_without_one(world: World, season: int) -> None:
-    response = await world.call("alice", "PATCH", "/requests/req-alice", {"season_number": season})
+    response = await world.call("admin", "PATCH", "/requests/req-alice", {"season_number": season})
 
     assert response.status_code == 200, response.text
     assert response.json()["season_number"] == season
@@ -1428,9 +1442,10 @@ async def test_a_request_moved_to_a_season_taken_at_the_same_moment_is_refused(
     monkeypatch.setattr(repository, "find_by_radarr", not_found)
     if kind == "movie":
         await add_request(world.container, "req-movie", "bob", None)
+        world.without_movie_file()
         response = await world.call("alice", "POST", "/discover/requests", _ask())
     else:
-        response = await world.call("alice", "PATCH", "/requests/req-alice", {"season_number": 2})
+        response = await world.call("admin", "PATCH", "/requests/req-alice", {"season_number": 2})
 
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "season_number_taken"
@@ -1442,6 +1457,7 @@ async def test_a_request_moved_to_a_season_taken_at_the_same_moment_is_refused(
 async def _leave_alice_the_series(world: World) -> None:
     for other in ("req-bob", "req-nobody"):
         await world.container.repositories.media_requests.delete_request(other)
+    world.without_files(2, 3)
 
 
 def _seasons(*season_numbers: int, monitor_new: bool) -> dict[str, Any]:
@@ -1554,6 +1570,7 @@ async def test_a_title_in_a_folder_out_of_bounds_is_not_there_to_ask_for(
     world: World, kind: str
 ) -> None:
     await _leave_alice_the_series(world)
+    world.without_movie_file()
     movie = cast(Any, world.container.services.radarr)._catalogue[MOVIE_ID]
     movie.root_folder_path, movie.path = "/movies", "/movies/Example Movie"
     body = {"movie": _ask(), "season": _ask([2]), "no season": _ask([])}[kind]

@@ -166,7 +166,7 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
     async def execute(self, request_id: str, command: MoveLibraryFolderCommand) -> LibraryFolderDTO:
         media_type, library_id = await self._resolve(request_id)
         if media_type == MediaType.SERIES and await has_requests_of_others(
-            self._repository, library_id, command.scope
+            self._repository, self._sonarr, library_id, command.scope
         ):
             raise SharedSeriesError
         folders = await self._root_folders(media_type)

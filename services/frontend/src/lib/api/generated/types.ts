@@ -1366,6 +1366,7 @@ export interface components {
             status?: components["schemas"]["MediaRequestStatus"];
             runtime?: number | null;
             imdb_id?: string | null;
+            /** @description Move the request to another season. Admin, or view-all, only. */
             season_number?: number | null;
             total_episodes?: number | null;
             series_title?: string | null;
@@ -1867,9 +1868,11 @@ export interface components {
             /** @description Null for a movie, and for a series asked for without any season. */
             season_number?: number | null;
             /**
-             * @description `already_in_library`: the request is completed. `already_requested`:
-             *     it is not, and is being looked for, downloaded or waited for. Whose
-             *     request it is, the caller is not told.
+             * @description `already_in_library`: the request is completed, or there is none and
+             *     the library holds files for the season or movie, which a caller who
+             *     may not see all requests cannot take over. `already_requested`: it is
+             *     not completed, and is being looked for, downloaded or waited for.
+             *     Whose request it is, the caller is not told.
              * @enum {string}
              */
             reason: "already_in_library" | "already_requested";
@@ -2335,6 +2338,19 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /**
+             * @description The caller may not set a field: `season_number`, which decides what an
+             *     import replaces, and `owner_user_id` are for an admin, or somebody who
+             *     may see all requests (`forbidden`). Nothing was changed.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Request not found. */
             404: {
                 headers: {
@@ -2685,7 +2701,9 @@ export interface operations {
             /**
              * @description The selection drops a season the caller did not request
              *     (`seasons_requested_by_others`): one that somebody else did, or that
-             *     Sonarr monitors without a request. Nothing was changed.
+             *     Sonarr monitors without a request. Or it picks a season whose files
+             *     are in the library with no request behind them (`seasons_in_library`).
+             *     Nothing was changed.
              */
             403: {
                 headers: {

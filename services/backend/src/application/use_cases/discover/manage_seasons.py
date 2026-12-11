@@ -13,11 +13,15 @@ from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.discover.dto import SeasonOptionDTO, SeriesSeasonsDTO
 from src.application.use_cases.discover.exceptions import (
     SeasonSelectionError,
+    SeasonsInLibraryError,
     SeasonsRequestedByOthersError,
     SeasonsUnmanageableError,
 )
 from src.application.use_cases.discover.request_state import requested_seasons_by_series
-from src.application.use_cases.discover.series_requests import has_requests_of_others
+from src.application.use_cases.discover.series_requests import (
+    has_requests_of_others,
+    unrequested_seasons_in_library,
+)
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 from src.application.use_cases.requests.sync_sonarr import SyncSonarrMediaRequestsUseCase
 from src.application.use_cases.requests.withdrawal import (
@@ -171,12 +175,15 @@ class UpdateRequestSeasonsUseCase:
         added = sorted(desired - monitored_now)
         removed = sorted(monitored_now - desired)
         await self._guard_removed(removed, requested, command.scope)
+        await self._guard_added(series_id, added, command.scope)
 
         # The seasons still to come are everybody's, so whether Sonarr monitors
         # them is left as it is by a caller who is not the only one asking.
         monitor_new_seasons = (
             None
-            if await has_requests_of_others(self._repository, series_id, command.scope)
+            if await has_requests_of_others(
+                self._repository, self._sonarr, series_id, command.scope
+            )
             else command.monitor_new_seasons
         )
         await self._sonarr.apply_season_monitoring(
@@ -230,6 +237,20 @@ class UpdateRequestSeasonsUseCase:
             )
 
         return await _describe_seasons(self._repository, self._sonarr, series_id)
+
+    async def _guard_added(self, series_id: int, added: list[int], scope: RequestScope) -> None:
+        """Refuse a selection that would claim seasons already in the library.
+
+        Files with no request behind them are nobody's to take over: a request
+        of the caller's would let an import replace them.
+        """
+
+        if not scope.is_restricted or not added:
+            return
+        held = await unrequested_seasons_in_library(self._repository, self._sonarr, series_id)
+        taken = [season for season in added if season in held]
+        if taken:
+            raise SeasonsInLibraryError(taken)
 
     async def _guard_removed(
         self, removed: list[int], requested: dict[int, str], scope: RequestScope

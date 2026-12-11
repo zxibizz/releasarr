@@ -157,23 +157,42 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
 
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         async with self.db.transaction() as session:
-            release = await session.get(
-                models.Release,
-                release_id,
-                options=[selectinload(models.Release.files), selectinload(models.Release.requests)],
-            )
+            release = await self._load_for_unlink(session, release_id)
             if release is None:
                 return False
-            remaining = [req for req in release.requests if req.id != request_id]
-            release.requests = remaining
-            for file in release.files:
-                if file.mapped_request_id == request_id:
-                    # Left out rather than only unmapped: automapping would read
-                    # that as a gap, and link the request straight back.
-                    self._clear_mapping(file)
-                    file.ignored = True
+            self._unlink(release, request_id)
             await session.flush()
             return True
+
+    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+        async with self.db.transaction() as session:
+            release = await self._load_for_unlink(session, release_id)
+            if release is None:
+                return False
+            self._unlink(release, request_id)
+            if release.requests:
+                await session.flush()
+                return False
+            await session.delete(release)
+            return True
+
+    async def _load_for_unlink(
+        self, session: AsyncSession, release_id: str
+    ) -> models.Release | None:
+        return await session.get(
+            models.Release,
+            release_id,
+            options=[selectinload(models.Release.files), selectinload(models.Release.requests)],
+        )
+
+    def _unlink(self, release: models.Release, request_id: str) -> None:
+        release.requests = [req for req in release.requests if req.id != request_id]
+        for file in release.files:
+            if file.mapped_request_id == request_id:
+                # Left out rather than only unmapped: automapping would read
+                # that as a gap, and link the request straight back.
+                self._clear_mapping(file)
+                file.ignored = True
 
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         if not request_ids:

@@ -303,6 +303,13 @@ class ReleaseRepository(Protocol):
         mapped to it are left out of the release from then on.
         """
 
+    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+        """Detach a request from a release, and delete the release if none is left.
+
+        One transaction, so that a request linked to the release in the meantime
+        keeps it. True when the release itself was deleted.
+        """
+
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         """Fetch every release linked to any of the given requests, unpaginated.
 

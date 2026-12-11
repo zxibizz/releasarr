@@ -46,6 +46,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What a series' requests have in common is left to whoever reaches all of them**: moving it to
   another root folder (`series_shared`), switching seasons still to come, and dropping a monitored
   season that has no request yet.
+- **A season or movie whose files are in the library is not free to ask for, even with no
+  request.** Withdrawing a request, or dropping the tracking in Sonarr or Radarr, leaves the files
+  behind and nothing asking for them, and a user could then ask for them and import over them.
+  Asking is now answered `skipped` with `already_in_library` and nothing is written; picking such
+  a season in the season list is a 403 `seasons_in_library`; and a series with such seasons is
+  not one a user may move to another folder. If Sonarr or Radarr does not answer, it is a refusal.
+  An admin, or somebody with "view all requests", asks for anything as before.
+- **Only an admin, or somebody with "view all requests", moves a request to another season**
+  (`PATCH` with `season_number`, 403 `forbidden` for anyone else). Moving one's own request to
+  a season with files was a way round the mapping limits and the one for specials.
 - **Root folder limits hold for titles in the library already**, not only for new ones
   (`root_folder_not_allowed`).
 - **A magnet naming several torrents is refused.** The one that was checked could be another than
@@ -68,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A collection no longer puts a movie of another user into one's own.** Their request was left
+  out before the files were matched, so the one movie left took the biggest file, whichever it
+  was; a file such as `OVA.01` or `Special 1` was taken for the only season left in the same
+  way. Files are now matched against every request, and what is another's is left out afterwards.
+- **Replacing a release no longer deletes one that another request got meanwhile.** Whether the
+  release was the request's alone was decided before the indexer and qBittorrent were asked, so
+  a season linked to it in between lost its release and torrent. The request is now unlinked and
+  the release deleted, only if nobody else has it, in one step.
 - **A grab for a request that does not exist no longer reaches qBittorrent**, where the torrent
   stayed behind. It answers 404 `request_not_found`; it was a 409 `release_download_conflict`.
 - **Replacing a season of a pack leaves the rest of it editable.** The files mapped to that season

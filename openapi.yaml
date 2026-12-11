@@ -147,6 +147,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: |
+            The caller may not set a field: `season_number`, which decides what an
+            import replaces, and `owner_user_id` are for an admin, or somebody who
+            may see all requests (`forbidden`). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Request not found.
           content:
@@ -469,7 +478,9 @@ paths:
           description: |
             The selection drops a season the caller did not request
             (`seasons_requested_by_others`): one that somebody else did, or that
-            Sonarr monitors without a request. Nothing was changed.
+            Sonarr monitors without a request. Or it picks a season whose files
+            are in the library with no request behind them (`seasons_in_library`).
+            Nothing was changed.
           content:
             application/json:
               schema:
@@ -3296,6 +3307,7 @@ components:
         season_number:
           type: integer
           nullable: true
+          description: Move the request to another season. Admin, or view-all, only.
         total_episodes:
           type: integer
           nullable: true
@@ -4277,9 +4289,11 @@ components:
           type: string
           enum: [already_in_library, already_requested]
           description: |
-            `already_in_library`: the request is completed. `already_requested`:
-            it is not, and is being looked for, downloaded or waited for. Whose
-            request it is, the caller is not told.
+            `already_in_library`: the request is completed, or there is none and
+            the library holds files for the season or movie, which a caller who
+            may not see all requests cannot take over. `already_requested`: it is
+            not completed, and is being looked for, downloaded or waited for.
+            Whose request it is, the caller is not told.
     UserRole:
       type: string
       enum: [admin, user]

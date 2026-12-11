@@ -378,6 +378,12 @@ async def update_request(
         raise api_error(
             status.HTTP_403_FORBIDDEN, "forbidden", "Only an admin may reassign a request's owner"
         )
+    # Which season a request is for decides which files an import replaces, so
+    # moving one onto a season is the caller choosing what to overwrite.
+    if "season_number" in payload.model_fields_set and principal.change_scope.is_restricted:
+        raise api_error(
+            status.HTTP_403_FORBIDDEN, "forbidden", "Only an admin may change a request's season"
+        )
     command = _build_update_command(payload)
     dto = await update_use_case.execute(request_id, command)
     return _dto_to_schema(dto)

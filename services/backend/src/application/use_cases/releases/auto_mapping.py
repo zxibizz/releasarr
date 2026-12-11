@@ -121,8 +121,29 @@ class ReleaseAutoMapper:
         """
 
         candidates = await self.candidate_requests(release)
-        mappable = [request for request in candidates if scope.permits(request.owner_user_id)]
-        return self._file_matcher.autocomplete(release.files, mappable), candidates
+        if not scope.is_restricted:
+            return self._file_matcher.autocomplete(release.files, candidates), candidates
+
+        # Matched against every candidate and only then stripped of the others':
+        # with theirs left out, a file that is theirs is the only one left for
+        # the caller's season or movie, and is taken for it.
+        before = {file.id: file.mapping for file in release.files}
+        updates = self._file_matcher.autocomplete(release.files, candidates)
+        owners = {request.id: request.owner_user_id for request in candidates}
+        kept: list[FileMappingUpdateData] = []
+        for update in updates:
+            mapping = update.mapping
+            if (
+                mapping is not None
+                and mapping.request_id is not None
+                and not scope.permits(owners.get(mapping.request_id))
+            ):
+                for file in release.files:
+                    if file.id == update.file_id:
+                        file.mapping = before[file.id]
+                continue
+            kept.append(update)
+        return kept, candidates
 
     async def candidate_requests(self, release: ReleaseRecord) -> list[ReleaseRequestSnapshot]:
         """Return the requests a release's files may map to.

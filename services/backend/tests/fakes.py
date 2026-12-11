@@ -286,6 +286,9 @@ class UnusedReleaseRepositoryCalls:
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         raise NotImplementedError
 
+    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+        raise NotImplementedError
+
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         raise NotImplementedError
 

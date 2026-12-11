@@ -22,7 +22,10 @@ from src.application.use_cases.discover.exceptions import (
     SeasonSelectionError,
 )
 from src.application.use_cases.discover.library_folder import root_folder_of
-from src.application.use_cases.discover.series_requests import has_requests_of_others
+from src.application.use_cases.discover.series_requests import (
+    has_requests_of_others,
+    unrequested_seasons_in_library,
+)
 from src.application.use_cases.requests.mappers import record_to_dto
 from src.application.use_cases.requests.repeat_request import repeat_refusal
 from src.application.use_cases.requests.sync_radarr import SyncRadarrMediaRequestsUseCase
@@ -124,7 +127,9 @@ class AddMediaRequestUseCase:
             unrequested -= requested
             # Seasons still to come are everybody's who asked for the series, so
             # whether Sonarr monitors them is not for one of them to change.
-            shared = await has_requests_of_others(self._repository, series_id, command.scope)
+            shared = await has_requests_of_others(
+                self._repository, self._sonarr, series_id, command.scope
+            )
             if not seasons and shared and not skipped:
                 skipped.append(SkippedMediaDTO(reason=RepeatRefusal.ALREADY_REQUESTED))
             if not seasons and skipped:
@@ -175,11 +180,24 @@ class AddMediaRequestUseCase:
 
         skipped: list[SkippedMediaDTO] = []
         requested: set[int] = set()
+        # Files nobody has a request for are in the library already, and a
+        # request of the caller's would let an import replace them.
+        in_library = (
+            await unrequested_seasons_in_library(self._repository, self._sonarr, series_id)
+            if scope.is_restricted
+            else set()
+        )
         for season in seasons:
             existing = await self._repository.find_by_sonarr(
                 sonarr_series_id=series_id, season_number=season
             )
             if existing is None:
+                if season in in_library:
+                    skipped.append(
+                        SkippedMediaDTO(
+                            reason=RepeatRefusal.ALREADY_IN_LIBRARY, season_number=season
+                        )
+                    )
                 continue
             requested.add(season)
             refusal = repeat_refusal(existing, scope)
@@ -271,6 +289,14 @@ class AddMediaRequestUseCase:
             # As for a season: before Radarr is written to.
             await self._require_allowed_movie(movie_id, command.allowed_root_folders)
             existing = await self._repository.find_by_radarr(radarr_movie_id=movie_id)
+            if (
+                existing is None
+                and command.scope.is_restricted
+                and (await self._radarr.get_movie(movie_id)).has_file
+            ):
+                return AddMediaRequestResultDTO(
+                    skipped=[SkippedMediaDTO(reason=RepeatRefusal.ALREADY_IN_LIBRARY)]
+                )
             if existing is not None:
                 unrequested.clear()
                 refusal = repeat_refusal(existing, command.scope)

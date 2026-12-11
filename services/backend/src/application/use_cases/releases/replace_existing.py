@@ -45,14 +45,16 @@ class ExistingReleaseReplacer:
 
     async def replace(self, request_id: str, existing: list[ReleaseRecord]) -> None:
         for release in existing:
-            if release.request_ids == [request_id]:
+            # Whether the release is this request's alone is settled by the
+            # repository as it unlinks, not by the snapshot taken before the new
+            # grab was made: the indexer and qBittorrent were asked in between,
+            # and another request can have been linked to it meanwhile.
+            if await self._repository.unlink_request_or_delete(release.id, request_id):
                 await self._delete(release)
             else:
-                await self._repository.unlink_request(release.id, request_id)
                 await self._clear_unlinked(request_id, release.id)
 
     async def _delete(self, release: ReleaseRecord) -> None:
-        await self._repository.delete_release(release.id)
         await delete_torrent_if_unused(
             release, repository=self._repository, download_service=self._download_service
         )

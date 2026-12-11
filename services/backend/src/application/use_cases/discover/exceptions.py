@@ -89,6 +89,16 @@ class SeasonsRequestedByOthersError(PermissionError):
         self.details = {"season_numbers": season_numbers}
 
 
+class SeasonsInLibraryError(PermissionError):
+    """Raised when a season selection would claim seasons whose files are in the library."""
+
+    def __init__(self, season_numbers: list[int]) -> None:
+        seasons = ", ".join(str(season) for season in season_numbers)
+        super().__init__(f"Seasons already in the library cannot be requested: {seasons}")
+        self.season_numbers = season_numbers
+        self.details = {"season_numbers": season_numbers}
+
+
 class SharedSeriesError(PermissionError):
     """Raised when moving a series would move seasons the caller did not ask for."""
 
@@ -104,6 +114,7 @@ __all__ = [
     "MetadataProviderUnavailableError",
     "NoQualityProfileError",
     "SeasonSelectionError",
+    "SeasonsInLibraryError",
     "SeasonsRequestedByOthersError",
     "SeasonsUnmanageableError",
     "SharedSeriesError",

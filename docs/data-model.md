@@ -391,6 +391,14 @@ the caller's, nobody's included, they may not move it to another root folder (40
 and what they say of seasons still to come is ignored. Nor may they drop a season they did not
 request, be it one that Sonarr monitors and the sync has not made a request of yet.
 
+Files with no request behind them count as nobody's, and nobody's is not free for the taking: a
+season Sonarr has files for (`episode_file_count > 0`) or a movie Radarr has one for (`has_file`)
+is answered `skipped` / `already_in_library` to a caller who may not see all requests, and written
+nowhere. The same seasons are refused in the season list (403 `seasons_in_library`), and are
+among those that keep a user from moving the series (`series_shared`). A Sonarr or Radarr that
+does not answer is a refusal. A request's `season_number` is changed only by whoever reaches all
+requests: it decides which files an import replaces.
+
 Asking for a title again (`requests/repeat_request.py`) reopens its completed request, where the
 caller may change it. Where not - it is another user's, or nobody's - nothing is written, in
 Sonarr and Radarr included: the response's `skipped` says that the title is in the library or
