@@ -34,6 +34,20 @@ Ten failed sign-ins lock an account for fifteen minutes
 (`RELEASARR_AUTH_MAX_FAILED_LOGINS`, `RELEASARR_AUTH_LOCKOUT_SECONDS`). Wait it out; the next
 successful sign-in clears the counter.
 
+It takes no more than knowing the username, so somebody can keep an account locked for as long as
+they keep trying.
+
+## A finished download is not imported
+
+Look for "Left a file out of the import" in the request's activity. The file is mapped to a request
+that is not, or no longer, of the user who grabbed the release. An admin saves the mapping again to
+let it through.
+
+## A deleted release is still in qBittorrent
+
+It stays there if it was there before releasarr, or if another release has the same torrent. Files
+that another torrent has as well are kept on disk. The log says which.
+
 ## Searching or grabbing says the integration is not configured
 
 Fill it in under **Settings → External services**. Each URL is the address the app's own UI

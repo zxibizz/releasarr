@@ -237,6 +237,12 @@ the same Sonarr series that appear in the files but are not yet linked to the re
 the release has any movie request at all — every outstanding Radarr movie request, so
 collection packs can be split across movies.
 
+Out of those it maps files only to the requests whoever grabbed the release may change
+(`GrabberScopes`): a pack grabbed by an admin is spread over the whole series, one grabbed by a
+restricted user is not. `suggest` goes by the rights of whoever is asking instead. The export checks
+every mapping once more and leaves out the files that fail. See
+[Ownership and permissions](../../../docs/data-model.md#ownership-and-permissions).
+
 ## Saving an edit
 
 `update_file_mappings.py` validates that each `file_id` belongs to the release

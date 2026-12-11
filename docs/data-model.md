@@ -149,6 +149,19 @@ Live stats, refreshed by `release_sync`: `status`, `progress`, `download_speed`,
 `seeders`, `leechers`, `ratio`, `added_at`, `completed_at`.
 Export bookkeeping: `last_exported_info_hash`, `export_failures_count`.
 Client reconciliation: `missing_since`.
+Where it came from: `grabbed_by_user_id`, `torrent_added`.
+
+`grabbed_by_user_id` is who added the release, and stays with it: the re-grab that replaces its
+torrent does not change it. It is not a foreign key, since the service key's user has no row, and
+since a deleted user must not turn into NULL. NULL is a release from before the column, and is read
+as whichever takes nothing from anybody: as an unrestricted user's when its files are mapped and
+imported, which is how they were before, and as nobody's when it comes to who may change it - see
+"Ownership and permissions".
+
+`torrent_added` is whether releasarr put the torrent in qBittorrent, and so may delete it. False
+is for one that was in there already, and for a release registered through `POST /releases`, which
+queues nothing. A second release of a torrent that the first one added counts as having added it.
+NULL is a release from before the column, and deletes its torrent as it always did.
 
 `missing_since` is when qBittorrent first stopped reporting the torrent, cleared the moment it
 reappears. qBittorrent is the only writer of a release's status, so a removed torrent would
@@ -202,6 +215,9 @@ mapping, and the matcher skips it entirely. The flag is what tells it apart from
 has mapped yet, which automapping would otherwise fill in on the next pass.
 Replacing the releases of one request sets it on the files a shared release had for that request,
 so that automapping does not link the two again.
+
+`mapped_freely` (bool, default false) is a mapping saved by somebody who may change any request. It
+is what lets such a mapping through to the import when the release is somebody else's grab.
 
 Last import: `imported_target_id` (Sonarr episode id or Radarr movie id), `imported_arr_file_id`
 (the episode or movie file the arr created), `imported_size_bytes` (the download's size at the
@@ -286,7 +302,7 @@ back the login lockout (`RELEASARR_AUTH_MAX_FAILED_LOGINS` / `RELEASARR_AUTH_LOC
 Failures count within a window as long as the lockout, starting at the first of them
 (`failed_logins_since`); once it has passed, the next failure starts a count of its own. Without
 it a single wrong password after a lockout would start another, and a stranger could keep an
-account closed at the price of one request per lockout. A login clears all three. While the
+account closed at the price of one request per lockout (of ten, they still can). A login clears all three. While the
 lockout lasts, every attempt is refused, the right password included, and none of them extends it.
 A failure is counted by a single `UPDATE` that also sets the lockout, and a login is recorded by
 one that requires there to be none: attempts made at the same time would otherwise read the same
@@ -337,25 +353,51 @@ A release has no owner; it goes by the requests it is linked to:
 - **Seen** by a caller who sees at least one of them; otherwise it 404s.
 - **Changed** — paused, remapped, deleted — by a caller who sees it, while none of its requests
   is another user's. Otherwise it is a 403 `release_shared`, since the caller sees the release
-  anyway. Requests without an owner do not stand in the way: automapping links a season pack to
-  every season's request, and the user who grabbed it has to be able to delete it.
+  anyway. A request without an owner stands in the way as well, unless it was the caller who
+  grabbed the release: one of theirs that lost its owner must not lock them out of their own
+  download, while a pack an admin grabbed is not theirs to delete for a season of it they own.
+
+Its files are imported over what the library holds, so they go only where their grabber could have
+put them (`releases/mapping_rights.py`):
+
+- **By hand**, a restricted caller maps a file to a request of theirs, as what it is for: its
+  season, or its movie. Anything else is a 403 `mapping_not_allowed`, season 0 included. A mapping
+  that is not being changed may be saved again, whoever made it.
+- **By name**, automapping considers only the requests of whoever grabbed the release, as their
+  rights are at the time. A release with no grabber recorded is mapped like an unrestricted user's:
+  none can be added any more, so a restricted user gains nothing by it.
+- **At the import** it is checked once more, as a request can be given to somebody else during the
+  download. A file that fails is left out with a warning in the log, until somebody who may change
+  any request maps it (`mapped_freely`). So is one whose path leads out of the download.
 
 A torrent can back several release rows: the same one found on two indexers, or supplied by hand
-as well. Three rules keep one row from costing another its files:
+as well. And qBittorrent has torrents that are not releasarr's. These rules keep one from costing
+another its files:
 
 - **Adding** one whose info hash belongs to a release the caller may not change is refused
-  (409 `torrent_taken`).
+  (409 `torrent_taken`). So is, for a restricted caller, one that is in qBittorrent without a
+  release; if qBittorrent does not answer, nothing is added.
 - **Changing** one is a 403 `release_shared` while any row with the hash serves another user's
   request. An unrestricted caller can add such a row, so the first rule does not rule it out.
 - **Deleting** or replacing one, whoever does it, leaves the torrent in qBittorrent until no row
-  has its hash (`delete_torrent_if_unused`).
+  has its hash (`delete_torrent_if_unused`), and for good if releasarr did not add it.
+- **Its files** are left where they are, and only the torrent goes, while another torrent has them:
+  one with the same `content_path`, or with a file inside of it. A torrent that a re-grab of the
+  same request left behind does not count, or the files of a re-grabbed release could never be
+  deleted. If qBittorrent does not answer, the torrent stays and the log says so.
+
+A series is one thing in Sonarr, however many requests its seasons have. While one of them is not
+the caller's, nobody's included, they may not move it to another root folder (403 `series_shared`),
+and what they say of seasons still to come is ignored. Nor may they drop a season they did not
+request, be it one that Sonarr monitors and the sync has not made a request of yet.
 
 Asking for a title again (`requests/repeat_request.py`) reopens its completed request, where the
 caller may change it. Where not - it is another user's, or nobody's - nothing is written, in
 Sonarr and Radarr included: the response's `skipped` says that the title is in the library or
 requested already, and not whose request it is. A request nobody owns does not become the
 caller's, who could then delete its releases along with their files. `REOPEN_COMPLETED` in that
-module turns reopening off for everybody.
+module turns reopening off for everybody. A season that had no request when it was asked for is
+the exception: one that the sync makes while Sonarr is being waited for is the caller's.
 
 What a search turned up belongs to the user who searched and the request they searched for
 (`FoundReleases`, in memory, up to 5000 results per user until a restart or a settings change). A
@@ -372,6 +414,26 @@ and always goes to the request in the path.
   somebody guessing ids can tell that a release exists. They learn nothing else about it.
 - **A shared release names the requests it serves.** `request_ids` and the titles in its file
   mappings include those of other users; opening one of them is a 404.
+- **An account can still be kept locked**, at the price of ten wrong passwords every fifteen
+  minutes; only doing it with one attempt per lockout is ruled out. Counting by account and address
+  would take trusting a proxy's `X-Forwarded-For`, which anyone can send, and so a setting for how
+  many proxies there are: behind one that hides the addresses, all of them would count as one.
+- **A pack grabbed by a user stops at their own seasons.** Its other files are not mapped, not
+  even to seasons nobody requested. An admin maps them by hand, or grabs the pack.
+- **A request changing hands holds its download back.** Reassigned, or left with nobody when its
+  user is deleted, it is no longer the grabber's, so the files are not imported until somebody who
+  may change any request saves their mapping. Until then the request stays on `importing`.
+- **A rare magnet is refused**: one naming its torrent twice over, by its v1 and its v2 hash.
+  qBittorrent could take either for the torrent, and only the one was checked. The `.torrent` file
+  works.
+- **The sync gives a season to whoever asked for the series last.** One that gets monitored in
+  Sonarr itself, or announced, becomes a request of the owner of the series' newest request. It may
+  also get there before the request of somebody who is just asking for it, who then is told that
+  the season is requested already.
+- **Two users adding one new series at once** can undo each other: the one who waited for Sonarr
+  longer stops monitoring the season of the other (`_confine_to_requested_seasons`).
+- **A torrent can outlive its release unannounced.** Where a release without requests has it too,
+  or qBittorrent did not answer, it stays, and only the log says so.
 - **The route test goes by names.** It finds routes by `requestId` and `releaseId` in the path,
   and by fields ending in `request_id(s)` or `release_id(s)` elsewhere. The second kind it only
   lists, so that a new one has to be looked at; that the handler checks it takes a test of its own.
@@ -421,6 +483,7 @@ one is a four-place change plus a migration.
 | `a1b2c3d4e5f6` | Create `app_settings` |
 | `f8c2d6a4b1e9` | Add `release_files.ignored` |
 | `d7f2b4c8e610` | Add `users.failed_logins_since` |
+| `a4c8e2f6b013` | Add `releases.grabbed_by_user_id`, `releases.torrent_added` and `release_files.mapped_freely` |
 
 ## The enum migration trap
 

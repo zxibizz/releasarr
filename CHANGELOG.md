@@ -29,9 +29,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   torrent, found on two indexers, and deleting or replacing one deleted the torrent behind both.
   It now stays until the last of them goes. Where the other one is somebody else's, only an admin
   or somebody with "view all requests" may pause, remap or delete either.
+- **A user's files replace only what they asked for.** A file could be mapped to any season of the
+  series, and automapping linked a pack to every season's request and to any movie its files are
+  named after, so an import could replace episodes and movies of others. A user's own release now
+  goes only to their own requests, and to the season or movie each is for (`mapping_not_allowed`);
+  that leaves out season 0. An admin, or somebody with "view all requests", still maps any file
+  anywhere, and their packs are still linked to the whole series. A `.torrent` whose paths lead out
+  of the download directory is refused.
+- **A torrent releasarr did not add is not its to delete.** A user could register one that was in
+  qBittorrent already, and delete it along with its files. They are now refused (`torrent_taken`),
+  and deleting a release leaves such a torrent alone, whoever added it. Nor are files deleted that
+  another torrent has as well.
+- **A pack an admin grabbed is not for a user to delete** for the one season of it they requested.
+  A release that also serves a request without an owner is changed only by whoever grabbed it, or
+  by an admin.
+- **What a series' requests have in common is left to whoever reaches all of them**: moving it to
+  another root folder (`series_shared`), switching seasons still to come, and dropping a monitored
+  season that has no request yet.
+- **Root folder limits hold for titles in the library already**, not only for new ones
+  (`root_folder_not_allowed`).
+- **A magnet naming several torrents is refused.** The one that was checked could be another than
+  the one downloaded.
 - **A stranger cannot keep an account locked one attempt at a time.** The failed logins before a
   lockout kept counting after it, so a single wrong password started the next one. They now
-  expire with the lockout.
+  expire with the lockout, so it takes as many wrong passwords again.
 - **Wrong passwords tried at the same time all count.** Only one or two of a batch did, so a
   batch of guesses got past the lockout.
 
@@ -52,7 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Replacing a season of a pack leaves the rest of it editable.** The files mapped to that season
   are now ignored in the pack. They kept a mapping its owner could no longer save.
 - **Moving a request to a season that already has one answers 409** `season_number_taken`
-  instead of a server error.
+  instead of a server error. Two users asking for one thing at once get a request and an answer
+  that it is requested already.
+- **A season one asks for is one's own** even if the hourly sync makes the request of it first.
 
 ## [0.15.0] - 2026-12-01
 

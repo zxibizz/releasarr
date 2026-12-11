@@ -366,6 +366,7 @@ Three classes, split by concern:
 | POST | `/torrents/add` | Magnet (`urls`) or uploaded `.torrent` (`fileselect[]`), with both `stopped` (5.x) and `paused` (4.x) |
 | POST | `/torrents/stop`, `/torrents/start` | By lowercased hash; on a `404` (4.x) retried as `/torrents/pause`, `/torrents/resume` |
 | GET | `/torrents/info` | One torrent by hash, or a list filtered by category/tag |
+| GET | `/torrents/files` | The paths of a torrent's files, to tell whether another torrent has them too |
 | POST | `/torrents/delete` | By hash, with `deleteFiles` |
 
 **Auth is a session cookie, not a key.** The client logs in lazily, and on a `403` it clears
