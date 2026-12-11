@@ -61,6 +61,9 @@ paths:
     post:
       tags: [Requests]
       summary: Create a media request
+      description: |
+        The request belongs to the calling user; one created with the service API
+        key belongs to nobody.
       operationId: createRequest
       requestBody:
         required: true
@@ -450,6 +453,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: |
+            The selection drops a season that somebody else requested
+            (`seasons_requested_by_others`). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Request not found.
           content:
@@ -520,6 +531,9 @@ paths:
     get:
       tags: [Releases]
       summary: List releases
+      description: |
+        A caller without `can_view_all_requests` gets only the releases of their
+        own requests, with or without `request_id`.
       operationId: listReleases
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -568,8 +582,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: |
+            One of the requests was not found (`request_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: A release with the same identifier already exists.
+          description: |
+            A release with the same identifier already exists, or the torrent
+            belongs to a release the caller may not change.
           content:
             application/json:
               schema:
@@ -621,6 +644,13 @@ paths:
       responses:
         '204':
           description: Release removed.
+        '403':
+          description: |
+            The release also serves another user's request (`release_shared`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Release not found.
           content:
@@ -655,6 +685,13 @@ paths:
                 $ref: '#/components/schemas/AsyncOperationResponse'
         '400':
           description: Release cannot be paused because the request was invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: |
+            The release also serves another user's request (`release_shared`).
           content:
             application/json:
               schema:
@@ -709,6 +746,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: |
+            The release also serves another user's request (`release_shared`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Release not found.
           content:
@@ -759,8 +803,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: |
+            The release also serves another user's request (`release_shared`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Release or file not found.
+          description: |
+            Release or file not found, or a file is mapped to a request that was
+            not found (`request_not_found`).
           content:
             application/json:
               schema:
@@ -778,7 +831,8 @@ paths:
       description: >-
         Returns the mappings automapping would make for the files that are not
         already mapped correctly, without storing any of them. Only files a
-        mapping could be resolved for are listed.
+        mapping could be resolved for are listed, and only onto requests the
+        caller may map the release's files to.
       operationId: suggestReleaseFileMappings
       parameters:
         - $ref: '#/components/parameters/ReleaseId'
@@ -818,7 +872,10 @@ paths:
           required: false
           schema:
             type: string
-          description: Identifier of the media request initiating the search.
+          description: |
+            Identifier of the media request initiating the search. What it finds
+            can be grabbed into that request only; a search without one can be
+            grabbed into any.
         - in: query
           name: indexer_id
           required: false
@@ -843,6 +900,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: |
+            Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: Prowlarr is not configured.
           content:
@@ -862,10 +926,10 @@ paths:
       description: |
         Fetches the .torrent of a result from the last searches through
         Prowlarr and passes the file on, so Prowlarr's address and API key
-        stay on the server. Only results this process has returned from
-        `/releases/search` can be downloaded, the same lifetime a grab
-        relies on: the link is resolved from the result, never taken from the
-        caller.
+        stay on the server. Only results this process has returned to the
+        calling user from `/releases/search` can be downloaded, the same
+        lifetime a grab relies on: the link is resolved from the result, never
+        taken from the caller.
       operationId: downloadReleaseSearchTorrent
       parameters:
         - in: query
@@ -884,7 +948,7 @@ paths:
                 format: binary
         '404':
           description: |
-            No such result from a recent search (`release_not_found`), or the
+            No such result from the caller's searches (`release_not_found`), or the
             result has no .torrent to download (`torrent_not_available`).
           content:
             application/json:
@@ -946,6 +1010,10 @@ paths:
     post:
       tags: [Releases]
       summary: Queue a release download for a request
+      description: |
+        Grabs a result of the calling user's own `/releases/search`, for the
+        request in the path: one found by a search for that request, or by a
+        search for none.
       operationId: queueReleaseDownload
       parameters:
         - $ref: '#/components/parameters/RequestId'
@@ -975,7 +1043,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Release candidate not found for the request.
+          description: |
+            The request was not found (`request_not_found`), or the release is
+            not among the results of the caller's searches
+            (`release_not_found`).
           content:
             application/json:
               schema:
@@ -984,7 +1055,10 @@ paths:
           description: >-
             Request already has an active download, or the request already has
             releases and `existing_releases` was not supplied
-            (`existing_releases_decision_required`).
+            (`existing_releases_decision_required`), or the caller found the
+            release for another request (`release_found_for_another_request`),
+            or its torrent belongs to a release the caller may not change
+            (`release_download_conflict`).
           content:
             application/json:
               schema:
@@ -1042,9 +1116,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: |
+            Request not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: >-
-            The release is already registered, or the request already has
+            The release is already registered, or its torrent belongs to a
+            release the caller may not change, or the request already has
             releases and `existing_releases` was not supplied
             (`existing_releases_decision_required`).
           content:
@@ -1282,7 +1364,9 @@ paths:
               $ref: '#/components/schemas/AddRequestPayload'
       responses:
         '201':
-          description: The created requests, one per season for a series.
+          description: |
+            The created requests, one per season for a series. One that already
+            existed and belongs to somebody else is left out, and unchanged.
           content:
             application/json:
               schema:
@@ -1819,7 +1903,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '423':
-          description: Account is temporarily locked due to repeated failed logins.
+          description: |
+            Account is temporarily locked due to repeated failed logins, which
+            holds for the right password as well. Attempts made meanwhile do
+            not extend it.
           content:
             application/json:
               schema:
@@ -3939,12 +4026,16 @@ components:
         request_id:
           type: string
           nullable: true
-          description: Identifier of the existing request. Movies only.
+          description: >-
+            Identifier of the existing request. Movies only, and only when the
+            caller may see that request.
         request_status:
           allOf:
             - $ref: '#/components/schemas/MediaRequestStatus'
           nullable: true
-          description: Status of the existing request. Movies only.
+          description: >-
+            Status of the existing request. Movies only, and only when the
+            caller may see that request.
     MediaSearchResponse:
       type: object
       required: [results]
@@ -3975,6 +4066,9 @@ components:
         request_id:
           type: string
           nullable: true
+          description: >-
+            Identifier of the season's request, when the caller may see it. One
+            somebody else owns only shows as `requested`.
     SeriesSeasonsResponse:
       type: object
       required: [seasons]
@@ -4130,7 +4224,8 @@ components:
           type: boolean
         can_view_all_requests:
           type: boolean
-          description: See every request, not only ones owned by this user.
+          description: >-
+            See every request, not only ones owned by this user, and act on them.
         can_access_tasks:
           type: boolean
         can_access_indexers:

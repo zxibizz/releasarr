@@ -14,7 +14,11 @@ export interface paths {
         /** List media requests */
         get: operations["listRequests"];
         put?: never;
-        /** Create a media request */
+        /**
+         * Create a media request
+         * @description The request belongs to the calling user; one created with the service API
+         *     key belongs to nobody.
+         */
         post: operations["createRequest"];
         delete?: never;
         options?: never;
@@ -188,7 +192,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List releases */
+        /**
+         * List releases
+         * @description A caller without `can_view_all_requests` gets only the releases of their
+         *     own requests, with or without `request_id`.
+         */
         get: operations["listReleases"];
         put?: never;
         /** Register a new release sourced from an external download */
@@ -277,7 +285,7 @@ export interface paths {
         };
         /**
          * Suggest mappings for release files
-         * @description Returns the mappings automapping would make for the files that are not already mapped correctly, without storing any of them. Only files a mapping could be resolved for are listed.
+         * @description Returns the mappings automapping would make for the files that are not already mapped correctly, without storing any of them. Only files a mapping could be resolved for are listed, and only onto requests the caller may map the release's files to.
          */
         get: operations["suggestReleaseFileMappings"];
         put?: never;
@@ -316,10 +324,10 @@ export interface paths {
          * Download a search result's .torrent file
          * @description Fetches the .torrent of a result from the last searches through
          *     Prowlarr and passes the file on, so Prowlarr's address and API key
-         *     stay on the server. Only results this process has returned from
-         *     `/releases/search` can be downloaded, the same lifetime a grab
-         *     relies on: the link is resolved from the result, never taken from the
-         *     caller.
+         *     stay on the server. Only results this process has returned to the
+         *     calling user from `/releases/search` can be downloaded, the same
+         *     lifetime a grab relies on: the link is resolved from the result, never
+         *     taken from the caller.
          */
         get: operations["downloadReleaseSearchTorrent"];
         put?: never;
@@ -361,7 +369,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a release download for a request */
+        /**
+         * Queue a release download for a request
+         * @description Grabs a result of the calling user's own `/releases/search`, for the
+         *     request in the path: one found by a search for that request, or by a
+         *     search for none.
+         */
         post: operations["queueReleaseDownload"];
         delete?: never;
         options?: never;
@@ -1765,9 +1778,9 @@ export interface components {
             library_id?: number | null;
             /** @description Season numbers that already have a request. Series only. */
             requested_seasons?: number[];
-            /** @description Identifier of the existing request. Movies only. */
+            /** @description Identifier of the existing request. Movies only, and only when the caller may see that request. */
             request_id?: string | null;
-            /** @description Status of the existing request. Movies only. */
+            /** @description Status of the existing request. Movies only, and only when the caller may see that request. */
             request_status?: components["schemas"]["MediaRequestStatus"] | null;
         };
         MediaSearchResponse: {
@@ -1787,6 +1800,7 @@ export interface components {
              * @default false
              */
             downloaded: boolean;
+            /** @description Identifier of the season's request, when the caller may see it. One somebody else owns only shows as `requested`. */
             request_id?: string | null;
         };
         SeriesSeasonsResponse: {
@@ -1855,7 +1869,7 @@ export interface components {
             display_name?: string | null;
             role: components["schemas"]["UserRole"];
             is_active: boolean;
-            /** @description See every request, not only ones owned by this user. */
+            /** @description See every request, not only ones owned by this user, and act on them. */
             can_view_all_requests: boolean;
             can_access_tasks: boolean;
             can_access_indexers: boolean;
@@ -2635,6 +2649,18 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /**
+             * @description The selection drops a season that somebody else requested
+             *     (`seasons_requested_by_others`). Nothing was changed.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Request not found. */
             404: {
                 headers: {
@@ -2817,7 +2843,19 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description A release with the same identifier already exists. */
+            /** @description One of the requests was not found (`request_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description A release with the same identifier already exists, or the torrent
+             *     belongs to a release the caller may not change.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2906,6 +2944,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The release also serves another user's request (`release_shared`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Release not found. */
             404: {
                 headers: {
@@ -2951,6 +2998,15 @@ export interface operations {
             };
             /** @description Release cannot be paused because the request was invalid. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The release also serves another user's request (`release_shared`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3021,6 +3077,15 @@ export interface operations {
             };
             /** @description Release cannot be resumed because the request was invalid. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The release also serves another user's request (`release_shared`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3100,7 +3165,19 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Release or file not found. */
+            /** @description The release also serves another user's request (`release_shared`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description Release or file not found, or a file is mapped to a request that was
+             *     not found (`request_not_found`).
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3166,7 +3243,11 @@ export interface operations {
             query: {
                 /** @description Free-text query string. */
                 q: string;
-                /** @description Identifier of the media request initiating the search. */
+                /**
+                 * @description Identifier of the media request initiating the search. What it finds
+                 *     can be grabbed into that request only; a search without one can be
+                 *     grabbed into any.
+                 */
                 request_id?: string;
                 /**
                  * @description Search only this indexer, as listed by `/releases/search/indexers`.
@@ -3194,6 +3275,15 @@ export interface operations {
             };
             /** @description Malformed search query. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request not found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3243,7 +3333,7 @@ export interface operations {
                 };
             };
             /**
-             * @description No such result from a recent search (`release_not_found`), or the
+             * @description No such result from the caller's searches (`release_not_found`), or the
              *     result has no .torrent to download (`torrent_not_available`).
              */
             404: {
@@ -3366,7 +3456,11 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Release candidate not found for the request. */
+            /**
+             * @description The request was not found (`request_not_found`), or the release is
+             *     not among the results of the caller's searches
+             *     (`release_not_found`).
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3375,7 +3469,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Request already has an active download, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
+            /** @description Request already has an active download, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`), or the caller found the release for another request (`release_found_for_another_request`), or its torrent belongs to a release the caller may not change (`release_download_conflict`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3445,7 +3539,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The release is already registered, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
+            /** @description Request not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The release is already registered, or its torrent belongs to a release the caller may not change, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3707,7 +3810,10 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The created requests, one per season for a series. */
+            /**
+             * @description The created requests, one per season for a series. One that already
+             *     existed and belongs to somebody else is left out, and unchanged.
+             */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -4434,7 +4540,11 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Account is temporarily locked due to repeated failed logins. */
+            /**
+             * @description Account is temporarily locked due to repeated failed logins, which
+             *     holds for the right password as well. Attempts made meanwhile do
+             *     not extend it.
+             */
             423: {
                 headers: {
                     [name: string]: unknown;
