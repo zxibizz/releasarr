@@ -72,6 +72,7 @@ class ReleaseRequestSnapshot:
     season_number: int | None = None
     radarr_movie_id: int | None = None
     year: int | None = None
+    owner_user_id: str | None = None
     # Every title the request is known by. A movie's own title is whichever
     # language won the localization, so matching a release named in another
     # language needs the alternatives too.
@@ -258,8 +259,13 @@ class ReleaseRepository(Protocol):
         per_page: int,
         status: ReleaseStatus | None,
         request_id: str | None,
+        owner_user_id: str | None = None,
     ) -> tuple[list[ReleaseRecord], int]:
-        """Return paginated releases matching the provided filters."""
+        """Return paginated releases matching the provided filters.
+
+        ``owner_user_id``, when set, keeps only releases linked to a request of
+        that owner, and with ``request_id`` only if that request is theirs.
+        """
 
     async def create_release(self, data: CreateReleaseData) -> ReleaseRecord:
         """Persist a new release and return its stored representation."""
@@ -282,6 +288,13 @@ class ReleaseRepository(Protocol):
 
         Used to evaluate cross-release conditions (mapping overlaps, existing
         grabs) that a single release's own row cannot answer.
+        """
+
+    async def get_releases_by_info_hash(self, info_hash: str) -> list[ReleaseRecord]:
+        """Fetch every release downloading the given torrent.
+
+        Nothing makes the hash unique: the same torrent found on two indexers,
+        or supplied by hand as well, is one torrent behind several releases.
         """
 
     async def list_request_ids_with_releases(self) -> list[str]:
@@ -381,9 +394,6 @@ class ReleaseSearchService(Protocol):
         replaces the provider's own timeout for this call, for a caller whose
         deadline is longer than it.
         """
-
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        """Return a previously cached search result by identifier, when available."""
 
     async def fetch_download(self, url: str) -> FetchedDownload:
         """Follow one of a result's own links to the torrent or magnet behind it.

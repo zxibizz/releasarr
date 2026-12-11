@@ -22,11 +22,14 @@ from src.application.use_cases.releases.exceptions import (
     QbittorrentNotConfiguredError,
     ReleaseDownloadConflictError,
     ReleaseDownloadFailedError,
+    ReleaseFoundForAnotherRequestError,
     ReleaseNotFoundError,
 )
+from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.grab import ReleaseGrabFinalizer, to_release_files
 from src.application.use_cases.releases.mappers import queued_download_to_async_operation
 from src.application.use_cases.releases.replace_existing import ExistingReleaseReplacer
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.magnet import parse_magnet
 from src.application.utility.torrent import TorrentInfo, parse_torrent
@@ -44,6 +47,8 @@ class QueueReleaseDownloadUseCase:
         repository: ReleaseRepository,
         download_service: ReleaseDownloadService,
         search_service: ReleaseSearchService,
+        found_releases: FoundReleases,
+        access: RequestAccess,
         auto_mapper: ReleaseAutoMapper,
         existing_release_replacer: ExistingReleaseReplacer,
         recompute_state: RecomputeRequestStateUseCase,
@@ -51,6 +56,8 @@ class QueueReleaseDownloadUseCase:
         self._repository = repository
         self._download_service = download_service
         self._search_service = search_service
+        self._found_releases = found_releases
+        self._access = access
         self._finalizer = ReleaseGrabFinalizer(auto_mapper, recompute_state)
         self._existing_release_replacer = existing_release_replacer
 
@@ -100,7 +107,7 @@ class QueueReleaseDownloadUseCase:
         # before it propagates. A caller only sees the resulting error response,
         # while the request's activity view is built from log records filtered on
         # request_id, so an unlogged failure leaves no trace of the attempt.
-        effective_request_id = command.request_id
+        request_id = command.request_id
         try:
             # The two providers are what the grab is made of: a candidate comes
             # from the search, the torrent goes to the client. Checked here so the
@@ -110,32 +117,38 @@ class QueueReleaseDownloadUseCase:
             if not self._download_service.is_configured:
                 raise QbittorrentNotConfiguredError
 
+            # Before anything reaches the client, where a torrent added for a
+            # request that turns out not to exist would be nobody's.
+            await self._access.require_request(command.scope, request_id)
+
             release = await self._repository.get_release(command.release_id)
             if release is not None:
-                raise ReleaseDownloadConflictError(command.request_id, command.release_id)
+                raise ReleaseDownloadConflictError(request_id, command.release_id)
 
-            candidate = self._search_service.resolve(command.release_id)
-            if candidate is None:
+            found = self._found_releases.find(command.user_id, command.release_id)
+            if not found:
                 raise ReleaseNotFoundError(command.release_id)
-
-            effective_request_id = candidate.request_id or command.request_id
-            if not effective_request_id:
-                raise ReleaseDownloadConflictError(command.request_id, command.release_id)
+            # A search made for no request in particular can be grabbed into any.
+            candidate = found.get(request_id) or found.get(None)
+            if candidate is None:
+                raise ReleaseFoundForAnotherRequestError(request_id, command.release_id)
 
             # A new grab must not silently pile onto whatever this request already
             # has queued or seeding; the caller has to say what to do about it.
-            existing_releases = await self._existing_releases(effective_request_id)
+            existing_releases = await self._existing_releases(request_id)
             if existing_releases and command.existing_releases is None:
                 raise ExistingReleasesDecisionRequiredError(
-                    effective_request_id, [release.id for release in existing_releases]
+                    request_id, [release.id for release in existing_releases]
                 )
 
-            magnet_link, torrent_bytes, torrent = await self._read_candidate(
-                candidate, effective_request_id
-            )
+            magnet_link, torrent_bytes, torrent = await self._read_candidate(candidate, request_id)
+            if await self._access.torrent_is_taken(
+                command.scope, parse_magnet(magnet_link).info_hash
+            ):
+                raise ReleaseDownloadConflictError(request_id, command.release_id)
             try:
                 queued = await self._download_service.queue_download(
-                    effective_request_id,
+                    request_id,
                     command.release_id,
                     magnet_link,
                     torrent_bytes,
@@ -147,7 +160,7 @@ class QueueReleaseDownloadUseCase:
                 release = await self._repository.create_release(
                     data=CreateReleaseData(
                         magnet_link=magnet_link,
-                        request_ids=[effective_request_id],
+                        request_ids=[request_id],
                         id=candidate.release_id,
                         name=candidate.release_name,
                         source=candidate.source or "",
@@ -162,11 +175,11 @@ class QueueReleaseDownloadUseCase:
                     )
                 )
             except ValueError as exc:
-                raise ReleaseDownloadConflictError(command.request_id, command.release_id) from exc
+                raise ReleaseDownloadConflictError(request_id, command.release_id) from exc
         except Exception as exc:
             _logger.opt(exception=exc).error(
                 f"Failed to grab release: {exc}",
-                request_id=effective_request_id,
+                request_id=request_id,
                 release_id=command.release_id,
                 error=str(exc),
             )
@@ -174,7 +187,7 @@ class QueueReleaseDownloadUseCase:
 
         _logger.info(
             f"Grabbed release {candidate.release_name}",
-            request_id=effective_request_id,
+            request_id=request_id,
             release_id=command.release_id,
             release_name=candidate.release_name,
             source=candidate.source,
@@ -183,7 +196,7 @@ class QueueReleaseDownloadUseCase:
         await self._finalizer.finalize(release)
 
         if command.existing_releases is ExistingReleasesAction.REPLACE and existing_releases:
-            await self._existing_release_replacer.replace(effective_request_id, existing_releases)
+            await self._existing_release_replacer.replace(request_id, existing_releases)
 
         return queued_download_to_async_operation(queued)
 

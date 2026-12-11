@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -42,14 +42,22 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
         per_page: int,
         status: ReleaseStatus | None,
         request_id: str | None,
+        owner_user_id: str | None = None,
     ) -> tuple[list[ReleaseRecord], int]:
         async with self.db.session() as session:
             filters: list[Filter] = []
             if status is not None:
                 filters.append(models.Release.status == status)
 
+            # One condition on one request: a release of mine that also serves a
+            # request of theirs must not turn up under theirs.
+            request_filters: list[Filter] = []
             if request_id is not None:
-                filters.append(models.Release.requests.any(models.MediaRequest.id == request_id))
+                request_filters.append(models.MediaRequest.id == request_id)
+            if owner_user_id is not None:
+                request_filters.append(models.MediaRequest.owner_user_id == owner_user_id)
+            if request_filters:
+                filters.append(models.Release.requests.any(and_(*request_filters)))
 
             total = await self._count(session, models.Release.id, filters)
 
@@ -166,6 +174,19 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             stmt = (
                 select(models.Release)
                 .where(models.Release.requests.any(models.MediaRequest.id.in_(request_ids)))
+                .options(
+                    selectinload(models.Release.files),
+                    selectinload(models.Release.requests),
+                )
+            )
+            result = await session.execute(stmt)
+            return [self._to_record(release) for release in result.scalars().all()]
+
+    async def get_releases_by_info_hash(self, info_hash: str) -> list[ReleaseRecord]:
+        async with self.db.session() as session:
+            stmt = (
+                select(models.Release)
+                .where(func.lower(models.Release.info_hash) == info_hash.lower())
                 .options(
                     selectinload(models.Release.files),
                     selectinload(models.Release.requests),
@@ -411,6 +432,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             season_number=request.season_number,
             radarr_movie_id=request.radarr_movie_id,
             year=request.year,
+            owner_user_id=request.owner_user_id,
             alternate_titles=alternate_titles,
         )
 

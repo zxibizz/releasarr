@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
-from typing import Annotated
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Path, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from src.api.dependencies import require_user
+from src.api.dependencies.access import (
+    ReleaseIdParam,
+    RequestIdParam,
+    decode_release_id,
+    get_request_access,
+    require_release_change,
+    require_request_change,
+    require_visible_release,
+    require_visible_request,
+)
 from src.api.errors import api_error
 from src.api.paths import API_PREFIX
 from src.api.responses import error_responses
@@ -56,6 +63,7 @@ from src.application.use_cases.releases.suggest_file_mappings import (
     SuggestReleaseFileMappingsUseCase,
 )
 from src.application.use_cases.releases.update_file_mappings import UpdateReleaseFileMappingsUseCase
+from src.application.use_cases.requests.access import RequestAccess
 from src.core.container import AppContainer, get_container
 from src.domain.enums import ExistingReleasesAction, MediaType, ReleaseStatus
 from src.schemas.common import SuccessResponse
@@ -170,6 +178,7 @@ def _refresh_use_case(
 _SERVER_ERROR = "Unexpected server error."
 _QBITTORRENT_NOT_CONFIGURED = "qBittorrent is not configured."
 _PROWLARR_NOT_CONFIGURED = "Prowlarr is not configured."
+_RELEASE_SHARED = "Another user's request shares the release."
 
 RELEASE_LIST_RESPONSES = error_responses(
     {
@@ -181,6 +190,7 @@ RELEASE_LIST_RESPONSES = error_responses(
 CREATE_RELEASE_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request payload.",
+        status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: "A release with the same identifier already exists.",
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
@@ -196,6 +206,7 @@ GET_RELEASE_RESPONSES = error_responses(
 
 DELETE_RELEASE_RESPONSES = error_responses(
     {
+        status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
         status.HTTP_404_NOT_FOUND: "Release not found.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
@@ -204,6 +215,7 @@ DELETE_RELEASE_RESPONSES = error_responses(
 PAUSE_RELEASE_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Release cannot be paused because the request was invalid.",
+        status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
         status.HTTP_404_NOT_FOUND: "Release not found.",
         status.HTTP_409_CONFLICT: "Release is not in a pausable state.",
         status.HTTP_503_SERVICE_UNAVAILABLE: _QBITTORRENT_NOT_CONFIGURED,
@@ -214,6 +226,7 @@ PAUSE_RELEASE_RESPONSES = error_responses(
 RESUME_RELEASE_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Release cannot be resumed because the request was invalid.",
+        status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
         status.HTTP_404_NOT_FOUND: "Release not found.",
         status.HTTP_409_CONFLICT: "Release is not in a resumable state.",
         status.HTTP_503_SERVICE_UNAVAILABLE: _QBITTORRENT_NOT_CONFIGURED,
@@ -224,7 +237,8 @@ RESUME_RELEASE_RESPONSES = error_responses(
 UPDATE_MAPPINGS_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request payload.",
-        status.HTTP_404_NOT_FOUND: "Release or file not found.",
+        status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
+        status.HTTP_404_NOT_FOUND: "Release, file or request not found.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
 )
@@ -239,6 +253,7 @@ SUGGEST_MAPPINGS_RESPONSES = error_responses(
 SEARCH_RELEASES_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed search query.",
+        status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_503_SERVICE_UNAVAILABLE: _PROWLARR_NOT_CONFIGURED,
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
@@ -274,10 +289,10 @@ REQUEST_RELEASES_RESPONSES = error_responses(
 QUEUE_DOWNLOAD_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request body.",
-        status.HTTP_404_NOT_FOUND: "Release candidate not found for the request.",
+        status.HTTP_404_NOT_FOUND: "Request not found, or no such result in the caller's searches.",
         status.HTTP_409_CONFLICT: (
             "Request already has an active download, or already has releases and "
-            "existing_releases was not supplied."
+            "existing_releases was not supplied, or the release was found for another request."
         ),
         status.HTTP_503_SERVICE_UNAVAILABLE: ("Prowlarr or qBittorrent is not configured."),
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
@@ -287,6 +302,7 @@ QUEUE_DOWNLOAD_RESPONSES = error_responses(
 MANUAL_RELEASE_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Unreadable torrent file or magnet link.",
+        status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: (
             "The release is already registered, or the request already has releases "
             "and existing_releases was not supplied."
@@ -305,10 +321,6 @@ REFRESH_RELEASES_RESPONSES = error_responses(
 )
 
 
-ReleaseIdParam = Annotated[str, Path(..., alias="releaseId")]
-RequestIdParam = Annotated[str, Path(..., alias="requestId")]
-
-
 def _parse_status(status_filter: str | None) -> ReleaseStatus | None:
     if not status_filter:
         return None
@@ -316,16 +328,6 @@ def _parse_status(status_filter: str | None) -> ReleaseStatus | None:
         return ReleaseStatus(status_filter)
     except ValueError as exc:  # pragma: no cover - defensive
         raise api_error(status.HTTP_400_BAD_REQUEST, "invalid_status_filter", str(exc)) from exc
-
-
-def _decode_id(encoded_id: str) -> str:
-    """Decode a URL-encoded Base64 release ID, falling back to the raw value."""
-
-    decoded_str = unquote(encoded_id)
-    try:
-        return base64.b64decode(decoded_str).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
-        return decoded_str
 
 
 def _existing_releases_action(value: str | None) -> ExistingReleasesAction | None:
@@ -473,6 +475,7 @@ def _content_disposition(filename: str) -> str:
 
 @router.get("", response_model=ReleasesResponse, responses=RELEASE_LIST_RESPONSES)
 async def list_releases(
+    principal: Principal = Depends(require_user),
     list_use_case: ListReleasesUseCase = Depends(_list_use_case),
     page: int = Query(default=1, ge=1),
     per_page: int = Query(default=20, ge=1),
@@ -486,6 +489,7 @@ async def list_releases(
         per_page=per_page,
         status=status_value,
         request_id=request_id,
+        owner_user_id=principal.scope.owner_user_id,
     )
     page_dto = await list_use_case.execute(options)
     return _page_to_response(page_dto)
@@ -496,10 +500,16 @@ async def search_releases(
     q: str = Query(...),
     request_id: str | None = Query(default=None, alias="request_id"),
     indexer_id: int | None = Query(default=None, alias="indexer_id"),
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     search_use_case: SearchReleaseSourcesUseCase = Depends(_search_use_case),
     url_base: str = Depends(_get_url_base),
 ) -> ReleaseSearchResponse:
-    command = SearchReleaseSourcesCommand(query=q, request_id=request_id, indexer_id=indexer_id)
+    if request_id is not None and principal.scope.is_restricted:
+        await access.require_request(principal.scope, request_id)
+    command = SearchReleaseSourcesCommand(
+        query=q, request_id=request_id, indexer_id=indexer_id, user_id=principal.user.id
+    )
     dto = await search_use_case.execute(command)
     return _search_to_response(dto, url_base)
 
@@ -519,9 +529,10 @@ async def search_releases(
 )
 async def download_search_torrent(
     release_id: str = Query(..., alias="release_id"),
+    principal: Principal = Depends(require_user),
     use_case: DownloadSearchTorrentUseCase = Depends(_download_search_torrent_use_case),
 ) -> Response:
-    dto = await use_case.execute(release_id)
+    dto = await use_case.execute(release_id, principal.user.id)
     return Response(
         content=dto.content,
         media_type="application/x-bittorrent",
@@ -551,6 +562,7 @@ async def list_search_indexers(
     response_model=ReleasesResponse,
     responses=REQUEST_RELEASES_RESPONSES,
     deprecated=True,
+    dependencies=[Depends(require_visible_request)],
 )
 async def list_releases_for_request(
     request_id: RequestIdParam,
@@ -578,11 +590,18 @@ async def list_releases_for_request(
 )
 async def create_release(
     payload: AddReleaseRequest,
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     create_use_case: CreateReleaseUseCase = Depends(_create_use_case),
 ) -> Release:
+    scope = principal.change_scope
+    if scope.is_restricted:
+        for request_id in payload.request_ids:
+            await access.require_request(scope, request_id)
     command = CreateReleaseCommand(
         magnet_link=payload.magnet_link,
         request_ids=list(payload.request_ids),
+        scope=scope,
     )
     try:
         dto = await create_use_case.execute(command)
@@ -597,12 +616,24 @@ async def create_release(
     "/{releaseId:path}/files/mapping/suggestions",
     response_model=ReleaseFileMappingSuggestions,
     responses=SUGGEST_MAPPINGS_RESPONSES,
+    dependencies=[Depends(require_visible_release)],
 )
 async def suggest_file_mappings(
     release_id: ReleaseIdParam,
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     suggest_use_case: SuggestReleaseFileMappingsUseCase = Depends(_suggest_mappings_use_case),
 ) -> ReleaseFileMappingSuggestions:
-    suggestions = await suggest_use_case.execute(_decode_id(release_id))
+    suggestions = await suggest_use_case.execute(decode_release_id(release_id))
+    if principal.scope.is_restricted:
+        # The automapper offers a pack's files to every season's request, whoever
+        # it belongs to, and the caller could only save the ones they may map to.
+        mappable = await access.mappable_requests(
+            principal.scope,
+            decode_release_id(release_id),
+            [item.request_mapping.request_id or "" for item in suggestions],
+        )
+        suggestions = [item for item in suggestions if item.request_mapping.request_id in mappable]
     return ReleaseFileMappingSuggestions(
         files=[
             ReleaseFileMappingSuggestion(
@@ -619,12 +650,13 @@ async def suggest_file_mappings(
     "/{releaseId:path}",
     response_model=Release,
     responses=GET_RELEASE_RESPONSES,
+    dependencies=[Depends(require_visible_release)],
 )
 async def get_release(
     release_id: ReleaseIdParam,
     get_use_case: GetReleaseUseCase = Depends(_get_use_case),
 ) -> Release:
-    dto = await get_use_case.execute(_decode_id(release_id))
+    dto = await get_use_case.execute(decode_release_id(release_id))
     return _dto_to_release(dto)
 
 
@@ -632,12 +664,13 @@ async def get_release(
     "/{releaseId:path}",
     status_code=status.HTTP_204_NO_CONTENT,
     responses=DELETE_RELEASE_RESPONSES,
+    dependencies=[Depends(require_release_change)],
 )
 async def delete_release(
     release_id: ReleaseIdParam,
     delete_use_case: DeleteReleaseUseCase = Depends(_delete_use_case),
 ) -> Response:
-    await delete_use_case.execute(_decode_id(release_id))
+    await delete_use_case.execute(decode_release_id(release_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -646,13 +679,14 @@ async def delete_release(
     response_model=AsyncOperationResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses=PAUSE_RELEASE_RESPONSES,
+    dependencies=[Depends(require_release_change)],
 )
 async def pause_release(
     release_id: ReleaseIdParam,
     response: Response,
     pause_use_case: PauseReleaseUseCase = Depends(_pause_use_case),
 ) -> AsyncOperationResponse:
-    dto = await pause_use_case.execute(_decode_id(release_id))
+    dto = await pause_use_case.execute(decode_release_id(release_id))
     if dto.location:
         response.headers["Location"] = dto.location
     return _async_to_response(dto)
@@ -663,13 +697,14 @@ async def pause_release(
     response_model=AsyncOperationResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses=RESUME_RELEASE_RESPONSES,
+    dependencies=[Depends(require_release_change)],
 )
 async def resume_release(
     release_id: ReleaseIdParam,
     response: Response,
     resume_use_case: ResumeReleaseUseCase = Depends(_resume_use_case),
 ) -> AsyncOperationResponse:
-    dto = await resume_use_case.execute(_decode_id(release_id))
+    dto = await resume_use_case.execute(decode_release_id(release_id))
     if dto.location:
         response.headers["Location"] = dto.location
     return _async_to_response(dto)
@@ -679,13 +714,19 @@ async def resume_release(
     "/{releaseId:path}/files/mapping",
     response_model=SuccessResponse,
     responses=UPDATE_MAPPINGS_RESPONSES,
+    dependencies=[Depends(require_release_change)],
 )
 async def update_file_mappings(
     release_id: ReleaseIdParam,
     payload: ReleaseFileMappingsUpdate,
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     update_use_case: UpdateReleaseFileMappingsUseCase = Depends(_update_mappings_use_case),
 ) -> SuccessResponse:
-    command = _build_update_command(_decode_id(release_id), payload)
+    command = _build_update_command(decode_release_id(release_id), payload)
+    if principal.change_scope.is_restricted:
+        targets = [file.request_id for file in command.files if file.request_id]
+        await access.require_mapping(principal.change_scope, command.release_id, targets)
     try:
         await update_use_case.execute(command)
     except ValueError as exc:
@@ -719,16 +760,20 @@ def _build_update_command(
     response_model=AsyncOperationResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses=QUEUE_DOWNLOAD_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def queue_release_download(
     request_id: RequestIdParam,
     payload: ReleaseDownloadRequest,
     response: Response,
+    principal: Principal = Depends(require_user),
     queue_use_case: QueueReleaseDownloadUseCase = Depends(_queue_download_use_case),
 ) -> AsyncOperationResponse:
     command = QueueReleaseDownloadCommand(
         request_id=request_id,
         release_id=payload.release_id,
+        user_id=principal.user.id,
+        scope=principal.change_scope,
         existing_releases=_existing_releases_action(payload.existing_releases),
     )
     dto = await queue_use_case.execute(command)
@@ -742,17 +787,20 @@ async def queue_release_download(
     response_model=AsyncOperationResponse,
     status_code=status.HTTP_202_ACCEPTED,
     responses=MANUAL_RELEASE_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def queue_manual_release(
     request_id: RequestIdParam,
     payload: ManualReleaseRequest,
     response: Response,
+    principal: Principal = Depends(require_user),
     manual_use_case: QueueManualReleaseUseCase = Depends(_queue_manual_use_case),
 ) -> AsyncOperationResponse:
     command = QueueManualReleaseCommand(
         request_id=request_id,
         magnet_link=payload.magnet_link,
         torrent_file_base64=payload.torrent_file_base64,
+        scope=principal.change_scope,
         existing_releases=_existing_releases_action(payload.existing_releases),
     )
     try:
@@ -768,13 +816,14 @@ async def queue_manual_release(
     "/{requestId}/releases/refresh",
     response_model=ReleaseRefreshResponse,
     responses=REFRESH_RELEASES_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def refresh_request_releases(
     request_id: RequestIdParam,
     principal: Principal = Depends(require_user),
     refresh_use_case: RefreshRequestReleasesUseCase = Depends(_refresh_use_case),
 ) -> ReleaseRefreshResponse:
-    command = RefreshRequestReleasesCommand(request_id=request_id, scope=principal.scope)
+    command = RefreshRequestReleasesCommand(request_id=request_id, scope=principal.change_scope)
     dto = await refresh_use_case.execute(command)
     return ReleaseRefreshResponse(
         releases=[_dto_to_release(release) for release in dto.releases],

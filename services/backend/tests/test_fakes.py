@@ -45,7 +45,6 @@ async def test_search_service_returns_registered_results() -> None:
     assert isinstance(results, ReleaseSearchResults)
     assert results.total_results == 1
     assert results.results[0].release_id == "rel-1"
-    assert service.resolve("rel-1") is record
     assert await service.fetch_torrent("memory://rel-1") == b"torrent-bytes"
 
 

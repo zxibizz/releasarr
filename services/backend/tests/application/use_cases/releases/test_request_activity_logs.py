@@ -28,6 +28,7 @@ from src.application.use_cases.releases.commands import (
     UpdateFileMappingsCommand,
 )
 from src.application.use_cases.releases.exceptions import ReleaseDownloadFailedError
+from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.queue_release_download import QueueReleaseDownloadUseCase
 from src.application.use_cases.releases.regrab import ReleaseRegrapper
 from src.application.use_cases.releases.search_release_sources import SearchReleaseSourcesUseCase
@@ -40,6 +41,7 @@ from tests.builders import (
     stub_enqueue_sync,
     stub_existing_release_replacer,
     stub_recompute_state,
+    stub_request_access,
     stub_warning_repository,
 )
 from tests.fakes import (
@@ -147,9 +149,6 @@ class StubSearchService:
     def __init__(self, candidate: ReleaseSearchResultRecord) -> None:
         self._candidate = candidate
 
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        return self._candidate if release_id == self._candidate.release_id else None
-
 
 class FailingDownloadService:
     is_configured = True
@@ -180,17 +179,23 @@ async def test_a_failed_grab_logs_against_the_request(
         source="indexer",
         request_id="req-1",
     )
+    found_releases = FoundReleases()
+    found_releases.remember("user-1", "req-1", [candidate])
     use_case = QueueReleaseDownloadUseCase(
         repository=StubEmptyReleaseRepository(),  # type: ignore[arg-type]
         download_service=FailingDownloadService(),  # type: ignore[arg-type]
         search_service=StubSearchService(candidate),  # type: ignore[arg-type]
+        found_releases=found_releases,
+        access=stub_request_access(),
         auto_mapper=stub_auto_mapper(),
         existing_release_replacer=stub_existing_release_replacer(),
         recompute_state=stub_recompute_state(),
     )
 
     with pytest.raises(ReleaseDownloadFailedError):
-        await use_case.execute(QueueReleaseDownloadCommand(request_id="req-1", release_id="rel-1"))
+        await use_case.execute(
+            QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="rel-1")
+        )
 
     failures = [record for record in captured_records if record.get("request_id") == "req-1"]
     assert failures, "a failed grab produced no log entry bound to the request"
@@ -224,9 +229,6 @@ class CheckSearchService:
         return ReleaseSearchResults(
             results=list(self._results), query=query, total_results=len(self._results)
         )
-
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        """A re-grab check searches; it never reads back a cached candidate."""
 
         return None
 
@@ -448,9 +450,6 @@ class FailingSearchService:
     ) -> ReleaseSearchResults:
         raise ReleaseSearchUnavailableError("indexer offline")
 
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        raise AssertionError("a failed search resolves nothing")
-
     async def fetch_torrent(self, url: str) -> bytes:
         raise AssertionError("a failed search fetches nothing")
 
@@ -461,6 +460,7 @@ async def test_a_manual_search_logs_against_the_request(
     release = make_checkable_release()
     use_case = SearchReleaseSourcesUseCase(
         CheckSearchService([make_indexer_result(release, info_hash=release.info_hash)]),
+        found_releases=FoundReleases(),
         directory=SearchDirectory([make_searchable_indexer(1, "Alpha")]),
     )
 
@@ -486,6 +486,7 @@ async def test_a_failed_indexer_during_a_manual_search_logs_against_the_request(
 ) -> None:
     use_case = SearchReleaseSourcesUseCase(
         FailingSearchService(),
+        found_releases=FoundReleases(),
         directory=SearchDirectory([make_searchable_indexer(1, "Alpha")]),
         retries=0,
     )

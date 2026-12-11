@@ -39,7 +39,6 @@ class ProwlarrReleaseSearchService(ReleaseSearchService):
     timeout_seconds: float = 15.0
     categories: Sequence[int] | None = None
     _transport: httpx.AsyncBaseTransport | None = None
-    _cache: dict[str, ReleaseSearchResultRecord] = field(default_factory=dict)
     _http: BaseHttpClient = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -106,7 +105,6 @@ class ProwlarrReleaseSearchService(ReleaseSearchService):
                 continue
             record = self._map_result(item, query, request_id)
             if record is not None:
-                self._cache[record.release_id] = record
                 results.append(record)
 
         results.sort(key=lambda result: (-(result.seeders or 0), result.release_name.lower()))
@@ -170,9 +168,6 @@ class ProwlarrReleaseSearchService(ReleaseSearchService):
         message = safe_str(payload.get("message"))
         unavailable = "all selected indexers" in message.lower() if message else False
         return unavailable
-
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        return self._cache.get(release_id)
 
     async def fetch_download(self, url: str) -> FetchedDownload:
         if _is_magnet(url):

@@ -166,9 +166,6 @@ class FakeSearchService:
         results = [self._match] if self._match else []
         return ReleaseSearchResults(results=results, query=query, total_results=len(results))
 
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        return self._match
-
     async def fetch_torrent(self, url: str) -> bytes:
         raise AssertionError("not used in this test")
 

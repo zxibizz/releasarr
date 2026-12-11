@@ -57,6 +57,7 @@ from src.application.use_cases.releases.delete_release import DeleteReleaseUseCa
 from src.application.use_cases.releases.download_search_torrent import (
     DownloadSearchTorrentUseCase,
 )
+from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.get_release import GetReleaseUseCase
 from src.application.use_cases.releases.list_releases import ListReleasesUseCase
 from src.application.use_cases.releases.pause_release import PauseReleaseUseCase
@@ -82,6 +83,7 @@ from src.application.use_cases.releases.warnings import (
     ReleaseWarningEvaluator,
     RequestWarningSynchronizer,
 )
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.create_request import CreateMediaRequestUseCase
 from src.application.use_cases.requests.delete_request import DeleteMediaRequestUseCase
 from src.application.use_cases.requests.get_request import GetMediaRequestUseCase
@@ -222,6 +224,15 @@ class ServiceContainer:
             timeout_seconds=settings.prowlarr_timeout,
             categories=settings.prowlarr_categories,
         )
+
+    @cached_property
+    def found_releases(self) -> FoundReleases:
+        """What searches turned up, dropped with the clients when settings change.
+
+        The results hold links into the Prowlarr they came from.
+        """
+
+        return FoundReleases()
 
     @cached_property
     def indexer_directory(self) -> ProwlarrIndexerDirectory:
@@ -526,6 +537,13 @@ class MediaRequestUseCases:
     _container: AppContainer
 
     @cached_property
+    def access(self) -> RequestAccess:
+        return RequestAccess(
+            requests=self._container.repositories.media_requests,
+            releases=self._container.repositories.releases,
+        )
+
+    @cached_property
     def list(self) -> ListMediaRequestsUseCase:
         return ListMediaRequestsUseCase(
             repository=self._container.repositories.media_requests,
@@ -690,6 +708,7 @@ class ReleaseUseCases:
     def create(self) -> CreateReleaseUseCase:
         return CreateReleaseUseCase(
             repository=self._container.repositories.releases,
+            access=self._container.use_cases.media_requests.access,
             recompute_state=self._container.use_cases.media_requests.recompute_state,
         )
 
@@ -745,6 +764,7 @@ class ReleaseUseCases:
         return SearchReleaseSourcesUseCase(
             search_service=self._container.services.release_search,
             directory=self._container.services.indexer_directory,
+            found_releases=self._container.services.found_releases,
             timeout_seconds=settings.prowlarr_search_timeout,
             indexer_timeout_seconds=settings.prowlarr_indexer_search_timeout,
             retries=settings.prowlarr_search_retries,
@@ -760,7 +780,10 @@ class ReleaseUseCases:
 
     @cached_property
     def download_search_torrent(self) -> DownloadSearchTorrentUseCase:
-        return DownloadSearchTorrentUseCase(search_service=self._container.services.release_search)
+        return DownloadSearchTorrentUseCase(
+            search_service=self._container.services.release_search,
+            found_releases=self._container.services.found_releases,
+        )
 
     @cached_property
     def auto_mapper(self) -> ReleaseAutoMapper:
@@ -799,6 +822,8 @@ class ReleaseUseCases:
             repository=self._container.repositories.releases,
             download_service=self._container.services.release_download,
             search_service=self._container.services.release_search,
+            found_releases=self._container.services.found_releases,
+            access=self._container.use_cases.media_requests.access,
             auto_mapper=self.auto_mapper,
             existing_release_replacer=self.existing_release_replacer,
             recompute_state=self._container.use_cases.media_requests.recompute_state,
@@ -809,6 +834,7 @@ class ReleaseUseCases:
         return QueueManualReleaseUseCase(
             repository=self._container.repositories.releases,
             download_service=self._container.services.release_download,
+            access=self._container.use_cases.media_requests.access,
             auto_mapper=self.auto_mapper,
             existing_release_replacer=self.existing_release_replacer,
             recompute_state=self._container.use_cases.media_requests.recompute_state,

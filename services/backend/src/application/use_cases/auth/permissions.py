@@ -79,6 +79,18 @@ class RequestScope:
             return cls.unrestricted()
         return cls.owned_by(user.id)
 
+    @classmethod
+    def for_changes(cls, user: UserRecord) -> RequestScope:
+        """Which requests ``user`` may act on, as opposed to only look at.
+
+        Today the two are the same: ``view_all_requests`` lets a user change
+        what it lets them see. Every route that changes a request or a release
+        asks for this scope rather than :meth:`for_user`, so narrowing the
+        permission to reading is a matter of changing the line below.
+        """
+
+        return cls.for_user(user)
+
 
 @dataclass(slots=True, frozen=True)
 class Principal:
@@ -97,6 +109,10 @@ class Principal:
     @property
     def scope(self) -> RequestScope:
         return RequestScope.for_user(self.user)
+
+    @property
+    def change_scope(self) -> RequestScope:
+        return RequestScope.for_changes(self.user)
 
     @property
     def owner_id(self) -> str | None:

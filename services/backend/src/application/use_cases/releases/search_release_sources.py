@@ -23,6 +23,7 @@ from src.application.use_cases.releases.dto import (
     ReleaseSearchResponseDTO,
     SearchIndexerDTO,
 )
+from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.mappers import search_results_to_dto
 from src.core.logging import get_logger
 from src.domain.enums import IndexerHealth, LogComponent
@@ -85,6 +86,7 @@ class SearchReleaseSourcesUseCase:
         search_service: ReleaseSearchService,
         *,
         directory: IndexerDirectory,
+        found_releases: FoundReleases,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         indexer_timeout_seconds: float = DEFAULT_INDEXER_TIMEOUT_SECONDS,
         retries: int = DEFAULT_RETRIES,
@@ -94,6 +96,7 @@ class SearchReleaseSourcesUseCase:
     ) -> None:
         self._search_service = search_service
         self._directory = directory
+        self._found_releases = found_releases
         self._timeout_seconds = timeout_seconds
         self._indexer_timeout_seconds = indexer_timeout_seconds
         self._retries = retries
@@ -255,7 +258,7 @@ class SearchReleaseSourcesUseCase:
                 try:
                     # The provider's own HTTP timeout would otherwise cut a
                     # deadline longer than it short.
-                    return await asyncio.wait_for(
+                    results = await asyncio.wait_for(
                         self._search_service.search(
                             command.query,
                             request_id=command.request_id,
@@ -264,6 +267,11 @@ class SearchReleaseSourcesUseCase:
                         ),
                         timeout=timeout_seconds,
                     )
+                    if command.user_id is not None:
+                        self._found_releases.remember(
+                            command.user_id, command.request_id, results.results
+                        )
+                    return results
                 except TimeoutError:
                     last_reason = f"timed out after {timeout_seconds}s"
                     if not retry_timeouts:

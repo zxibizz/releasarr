@@ -13,6 +13,7 @@ from fastapi import status
 from httpx import AsyncClient
 
 from src.api.app import app
+from src.api.dependencies.access import get_request_access
 from src.api.dependencies.auth import get_principal
 from src.api.routes.requests import (
     _get_create_use_case,
@@ -54,6 +55,7 @@ from src.application.use_cases.requests import (
     SeasonEpisodesDTO,
     UpdateMediaRequestUseCase,
 )
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.commands import (
     ListRequestsOptions,
     UpdateMediaRequestCommand,
@@ -72,7 +74,9 @@ from src.domain.enums import (
     RequestWarningCode,
     UserRole,
 )
+from tests.builders import stub_release_repository
 from tests.conftest import TEST_ADMIN_USER
+from tests.fakes import FakeMediaRequestRepository, make_record
 
 API_KEY_HEADER: dict[str, str] = {}
 
@@ -612,6 +616,14 @@ def restricted_principal(*, user_id: str, allowed_root_folders: list[str]):
         yield
 
 
+def make_access(*, owner_user_id: str) -> RequestAccess:
+    record = replace(make_record("req-1"), owner_user_id=owner_user_id)
+    return RequestAccess(
+        requests=FakeMediaRequestRepository({"req-1": record}),
+        releases=stub_release_repository(),
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_library_folder_of_a_request_is_reported(api_client: AsyncClient) -> None:
     use_case = FakeLibraryFolderUseCase(make_library_folder_dto("/Media/TV Shows/"))
@@ -656,12 +668,11 @@ async def test_moving_passes_the_folder_through_for_an_unrestricted_caller(
 
 @pytest.mark.asyncio
 async def test_moving_carries_a_restricted_callers_folders(api_client: AsyncClient) -> None:
-    dto = make_series_dto()
-    dto.owner_user_id = "user-1"
+    access = make_access(owner_user_id="user-1")
     use_case = FakeMoveLibraryFolderUseCase(make_library_folder_dto())
     with (
         restricted_principal(user_id="user-1", allowed_root_folders=["/Media/TV Shows/"]),
-        override_dependency(_get_get_use_case, FakeGetUseCase(dto)),  # type: ignore[arg-type]
+        override_dependency(get_request_access, access),
         override_dependency(_get_move_library_folder_use_case, use_case),
     ):
         response = await api_client.put(
@@ -698,12 +709,11 @@ async def test_a_disallowed_folder_is_forbidden(api_client: AsyncClient) -> None
 async def test_a_restricted_caller_cannot_move_someone_elses_request(
     api_client: AsyncClient,
 ) -> None:
-    dto = make_series_dto()
-    dto.owner_user_id = "someone-else"
+    access = make_access(owner_user_id="someone-else")
     use_case = FakeMoveLibraryFolderUseCase(make_library_folder_dto())
     with (
         restricted_principal(user_id="user-1", allowed_root_folders=[]),
-        override_dependency(_get_get_use_case, FakeGetUseCase(dto)),  # type: ignore[arg-type]
+        override_dependency(get_request_access, access),
         override_dependency(_get_move_library_folder_use_case, use_case),
     ):
         response = await api_client.put(

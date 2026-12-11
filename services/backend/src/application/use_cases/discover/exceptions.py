@@ -79,6 +79,16 @@ class LibraryFolderUnavailableError(ValueError):
     """Raised when a request has no series or movie in the library to move."""
 
 
+class SeasonsRequestedByOthersError(PermissionError):
+    """Raised when a season selection would drop seasons other users asked for."""
+
+    def __init__(self, season_numbers: list[int]) -> None:
+        seasons = ", ".join(str(season) for season in season_numbers)
+        super().__init__(f"Seasons requested by somebody else cannot be removed: {seasons}")
+        self.season_numbers = season_numbers
+        self.details = {"season_numbers": season_numbers}
+
+
 __all__ = [
     "DisallowedRootFolderError",
     "InvalidRootFolderError",
@@ -87,5 +97,6 @@ __all__ = [
     "MetadataProviderUnavailableError",
     "NoQualityProfileError",
     "SeasonSelectionError",
+    "SeasonsRequestedByOthersError",
     "SeasonsUnmanageableError",
 ]

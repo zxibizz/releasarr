@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, status
 
 from src.api.dependencies import require_user
+from src.api.dependencies.access import get_request_access
 from src.api.responses import error_responses
 from src.application.use_cases.auth import Principal, allowed_root_folders
 from src.application.use_cases.discover import (
@@ -23,6 +24,7 @@ from src.application.use_cases.requests import (
     MovieRequestDTO,
     SeriesRequestDTO,
 )
+from src.application.use_cases.requests.access import RequestAccess
 from src.core.container import AppContainer, get_container
 from src.domain.enums import MediaType
 from src.schemas.discover import (
@@ -109,6 +111,8 @@ TvdbIdParam = Annotated[int, Path(..., alias="tvdbId", ge=1)]
 
 @router.get("/search", response_model=MediaSearchResponse, responses=SEARCH_RESPONSES)
 async def search_media(
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     search_use_case: SearchMediaUseCase = Depends(_search_use_case),
     query: str = Query(..., alias="q", min_length=1),
     media_type: MediaType | None = Query(
@@ -128,7 +132,12 @@ async def search_media(
     ),
 ) -> MediaSearchResponse:
     results = await search_use_case.execute(query, media_type, language)
-    return MediaSearchResponse(results=[_search_result_to_schema(result) for result in results])
+    visible = await access.visible_requests(
+        principal.scope, [result.request_id for result in results if result.request_id]
+    )
+    return MediaSearchResponse(
+        results=[_search_result_to_schema(result, visible) for result in results]
+    )
 
 
 @router.get(
@@ -138,10 +147,12 @@ async def search_media(
 )
 async def list_series_seasons(
     tvdb_id: TvdbIdParam,
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     season_options_use_case: ListSeasonOptionsUseCase = Depends(_season_options_use_case),
 ) -> SeriesSeasonsResponse:
     seasons = await season_options_use_case.execute(tvdb_id)
-    return seasons_to_schema(seasons)
+    return await seasons_to_schema(seasons, principal, access)
 
 
 @router.get("/root-folders", response_model=RootFoldersResponse, responses=ROOT_FOLDERS_RESPONSES)
@@ -167,6 +178,7 @@ async def list_root_folders(
 async def add_request(
     payload: AddRequestPayload,
     principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     add_request_use_case: AddMediaRequestUseCase = Depends(_add_request_use_case),
 ) -> AddRequestResponse:
     command = AddMediaRequestCommand(
@@ -177,12 +189,21 @@ async def add_request(
         monitor_new_seasons=payload.monitor_new_seasons,
         owner_user_id=principal.owner_id,
         allowed_root_folders=allowed_root_folders(principal.user),
+        scope=principal.change_scope,
     )
     requests = await add_request_use_case.execute(command)
-    return AddRequestResponse(requests=[_dto_to_schema(dto) for dto in requests])
+    # A title requested before answers with the request it already has, which
+    # can be one the caller cannot see.
+    visible = await access.visible_requests(principal.scope, [dto.id for dto in requests])
+    return AddRequestResponse(
+        requests=[_dto_to_schema(dto) for dto in requests if dto.id in visible]
+    )
 
 
-def _search_result_to_schema(dto: MediaSearchResultDTO) -> MediaSearchResult:
+def _search_result_to_schema(dto: MediaSearchResultDTO, visible: set[str]) -> MediaSearchResult:
+    # That a title is requested is no secret - the library holds it, and it is
+    # why it need not be asked for again. Whose request it is stays out.
+    shows_request = dto.request_id in visible
     return MediaSearchResult(
         type=dto.media_type,
         provider_id=dto.provider_id,
@@ -193,12 +214,17 @@ def _search_result_to_schema(dto: MediaSearchResultDTO) -> MediaSearchResult:
         in_library=dto.in_library,
         library_id=dto.library_id,
         requested_seasons=dto.requested_seasons,
-        request_id=dto.request_id,
-        request_status=dto.request_status,
+        request_id=dto.request_id if shows_request else None,
+        request_status=dto.request_status if shows_request else None,
     )
 
 
-def seasons_to_schema(dto: SeriesSeasonsDTO) -> SeriesSeasonsResponse:
+async def seasons_to_schema(
+    dto: SeriesSeasonsDTO, principal: Principal, access: RequestAccess
+) -> SeriesSeasonsResponse:
+    visible = await access.visible_requests(
+        principal.scope, [season.request_id for season in dto.seasons if season.request_id]
+    )
     return SeriesSeasonsResponse(
         tvdb_id=dto.tvdb_id,
         in_library=dto.in_library,
@@ -210,7 +236,7 @@ def seasons_to_schema(dto: SeriesSeasonsDTO) -> SeriesSeasonsResponse:
                 monitored=season.monitored,
                 requested=season.requested,
                 downloaded=season.downloaded,
-                request_id=season.request_id,
+                request_id=season.request_id if season.request_id in visible else None,
             )
             for season in dto.seasons
         ],

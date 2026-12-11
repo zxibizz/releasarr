@@ -48,6 +48,7 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseFileNotFoundError,
     ReleaseNotFoundError,
 )
+from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.get_release import GetReleaseUseCase
 from src.application.use_cases.releases.list_releases import ListReleasesUseCase
 from src.application.use_cases.releases.pause_release import PauseReleaseUseCase
@@ -78,6 +79,7 @@ from tests.builders import (
     stub_existing_release_replacer,
     stub_media_request_repository,
     stub_recompute_state,
+    stub_request_access,
     stub_warning_repository,
 )
 from tests.fakes import (
@@ -181,6 +183,7 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
         per_page: int,
         status: ReleaseStatus | None,
         request_id: str | None,
+        owner_user_id: str | None = None,
     ) -> tuple[list[ReleaseRecord], int]:
         self.last_list_call = {
             "page": page,
@@ -355,7 +358,6 @@ class FakeSearchService:
         self.torrent_bytes = torrent_bytes
         self.downloads = downloads or {}
         self.fetched: list[str] = []
-        self.cache = {record.release_id: record for record in results.results}
 
     async def search(
         self,
@@ -366,9 +368,6 @@ class FakeSearchService:
     ) -> ReleaseSearchResults:
         self.calls.append((query, request_id))
         return self.results
-
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        return self.cache.get(release_id)
 
     async def fetch_download(self, url: str) -> FetchedDownload:
         self.fetched.append(url)
@@ -450,6 +449,7 @@ def build_list_releases_use_case(repository, **overrides):
 
 def build_create_release_use_case(repository, **overrides):
     overrides.setdefault("recompute_state", stub_recompute_state())
+    overrides.setdefault("access", stub_request_access())
     return CreateReleaseUseCase(repository, **overrides)
 
 
@@ -509,6 +509,11 @@ def build_queue_download_use_case(repository, download_service, search_service, 
     overrides.setdefault("auto_mapper", stub_auto_mapper())
     overrides.setdefault("existing_release_replacer", stub_existing_release_replacer())
     overrides.setdefault("recompute_state", stub_recompute_state())
+    overrides.setdefault("access", stub_request_access())
+    if "found_releases" not in overrides:
+        overrides["found_releases"] = found = FoundReleases()
+        for record in search_service.results.results:
+            found.remember("user-1", record.request_id, [record])
     return QueueReleaseDownloadUseCase(repository, download_service, search_service, **overrides)
 
 
@@ -997,7 +1002,7 @@ async def test_queue_release_download_conflict() -> None:
     search_service = FakeSearchService(ReleaseSearchResults(results=[], query="", total_results=0))
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
-    command = QueueReleaseDownloadCommand(request_id="req-2", release_id="rel-1")
+    command = QueueReleaseDownloadCommand(user_id="user-1", request_id="req-2", release_id="rel-1")
     with pytest.raises(ReleaseDownloadConflictError):
         await use_case.execute(command)
 
@@ -1024,7 +1029,7 @@ async def test_queue_release_download_returns_operation() -> None:
     )
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
-    command = QueueReleaseDownloadCommand(request_id="req-1", release_id="rel-1")
+    command = QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="rel-1")
     result = await use_case.execute(command)
 
     assert result.operation == "queue_download"
@@ -1053,7 +1058,7 @@ async def test_queue_release_download_reports_failure() -> None:
     )
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
-    command = QueueReleaseDownloadCommand(request_id="req-1", release_id="rel-1")
+    command = QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="rel-1")
     with pytest.raises(ReleaseDownloadFailedError):
         await use_case.execute(command)
 
@@ -1082,7 +1087,9 @@ async def test_queue_release_download_creates_release_from_search() -> None:
     )
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
-    command = QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-1")
+    command = QueueReleaseDownloadCommand(
+        user_id="user-1", request_id="req-1", release_id="candidate-1"
+    )
     result = await use_case.execute(command)
 
     assert result.operation == "queue_download"
@@ -1107,7 +1114,7 @@ async def test_queue_release_download_stores_no_query_for_a_blank_search() -> No
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
     await use_case.execute(
-        QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-9")
+        QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="candidate-9")
     )
 
     assert repository.last_created is not None
@@ -1140,7 +1147,9 @@ async def test_queue_release_download_uses_torrent_file(monkeypatch) -> None:
     )
 
     use_case = build_queue_download_use_case(repository, download_service, search_service)
-    command = QueueReleaseDownloadCommand(request_id="req-2", release_id="candidate-2")
+    command = QueueReleaseDownloadCommand(
+        user_id="user-1", request_id="req-2", release_id="candidate-2"
+    )
 
     result = await use_case.execute(command)
 
@@ -1172,7 +1181,7 @@ async def test_queue_release_download_follows_a_magnet_link_through_prowlarr() -
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
     await use_case.execute(
-        QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-p")
+        QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="candidate-p")
     )
 
     assert search_service.fetched == [PROWLARR_TORRENT, PROWLARR_MAGNET]
@@ -1194,7 +1203,7 @@ async def test_queue_release_download_takes_the_magnet_a_torrent_link_answers_wi
     use_case = build_queue_download_use_case(repository, download_service, search_service)
 
     await use_case.execute(
-        QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-p")
+        QueueReleaseDownloadCommand(user_id="user-1", request_id="req-1", release_id="candidate-p")
     )
 
     assert download_service.calls[0][2] == "magnet:?xt=urn:btih:REDIRECT"
@@ -1213,7 +1222,9 @@ async def test_queue_release_download_queues_nothing_without_a_magnet_or_torrent
 
     with pytest.raises(ReleaseDownloadFailedError):
         await use_case.execute(
-            QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-p")
+            QueueReleaseDownloadCommand(
+                user_id="user-1", request_id="req-1", release_id="candidate-p"
+            )
         )
 
     assert download_service.calls == []
@@ -1232,7 +1243,9 @@ async def test_queue_release_download_refuses_a_magnet_without_an_info_hash() ->
 
     with pytest.raises(ReleaseDownloadFailedError):
         await use_case.execute(
-            QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-p")
+            QueueReleaseDownloadCommand(
+                user_id="user-1", request_id="req-1", release_id="candidate-p"
+            )
         )
 
     assert download_service.calls == []
@@ -1281,17 +1294,17 @@ async def test_queue_release_download_maps_files_on_grab(monkeypatch) -> None:
         ),
     )
 
-    use_case = QueueReleaseDownloadUseCase(
+    use_case = build_queue_download_use_case(
         repository,
         download_service,
         search_service,
         auto_mapper=ReleaseAutoMapper(
             repository, ReleaseFileMatcher(), stub_media_request_repository()
         ),
-        existing_release_replacer=stub_existing_release_replacer(),
-        recompute_state=stub_recompute_state(),
     )
-    command = QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-3")
+    command = QueueReleaseDownloadCommand(
+        user_id="user-1", request_id="req-1", release_id="candidate-3"
+    )
 
     await use_case.execute(command)
 
@@ -1334,7 +1347,9 @@ async def test_queue_release_download_requires_decision_when_request_has_release
         repository, download_service, search_service, existing_release_replacer=replacer
     )
 
-    command = QueueReleaseDownloadCommand(request_id="req-1", release_id="candidate-1")
+    command = QueueReleaseDownloadCommand(
+        user_id="user-1", request_id="req-1", release_id="candidate-1"
+    )
     with pytest.raises(ExistingReleasesDecisionRequiredError) as exc_info:
         await use_case.execute(command)
 
@@ -1356,7 +1371,10 @@ async def test_queue_release_download_keep_leaves_existing_releases_alone() -> N
     )
 
     command = QueueReleaseDownloadCommand(
-        request_id="req-1", release_id="candidate-1", existing_releases=ExistingReleasesAction.KEEP
+        user_id="user-1",
+        request_id="req-1",
+        release_id="candidate-1",
+        existing_releases=ExistingReleasesAction.KEEP,
     )
     await use_case.execute(command)
 
@@ -1376,6 +1394,7 @@ async def test_queue_release_download_replace_deletes_exclusive_release() -> Non
     )
 
     command = QueueReleaseDownloadCommand(
+        user_id="user-1",
         request_id="req-1",
         release_id="candidate-1",
         existing_releases=ExistingReleasesAction.REPLACE,
@@ -1401,6 +1420,7 @@ async def test_queue_release_download_replace_unlinks_shared_release() -> None:
     )
 
     command = QueueReleaseDownloadCommand(
+        user_id="user-1",
         request_id="req-1",
         release_id="candidate-1",
         existing_releases=ExistingReleasesAction.REPLACE,
@@ -1420,7 +1440,9 @@ async def test_search_release_sources_reports_an_unconfigured_prowlarr() -> None
         ReleaseSearchResults(results=[], query="test", total_results=0)
     )
     use_case = SearchReleaseSourcesUseCase(
-        search_service, directory=FakeIndexerDirectory([], is_configured=False)
+        search_service,
+        found_releases=FoundReleases(),
+        directory=FakeIndexerDirectory([], is_configured=False),
     )
 
     with pytest.raises(ProwlarrNotConfiguredError):
@@ -1486,9 +1508,6 @@ class FakePerIndexerSearchService:
         results = self._results_by_indexer.get(indexer_id, [])
         return ReleaseSearchResults(results=results, query=query, total_results=len(results))
 
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        raise AssertionError("not used in this test")
-
     async def fetch_torrent(self, url: str) -> bytes:
         raise AssertionError("not used in this test")
 
@@ -1532,7 +1551,9 @@ async def test_search_release_sources_fans_out_and_merges_by_seeders() -> None:
     search_service = FakePerIndexerSearchService(
         results_by_indexer={1: [_result("low", seeders=1)], 2: [_result("high", seeders=99)]}
     )
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
 
@@ -1549,7 +1570,9 @@ async def test_search_release_sources_reports_failure_and_keeps_partial_results(
         results_by_indexer={1: [_result("ok", seeders=5)]},
         errors_by_indexer={2: ReleaseSearchUnavailableError("indexer offline")},
     )
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory, retries=0)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory, retries=0
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
 
@@ -1573,7 +1596,9 @@ async def test_search_release_sources_skips_indexers_blocked_by_prowlarr() -> No
         ]
     )
     search_service = FakePerIndexerSearchService(results_by_indexer={1: [_result("ok", seeders=1)]})
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory, clock=lambda: now)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory, clock=lambda: now
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
 
@@ -1591,7 +1616,9 @@ async def test_search_release_sources_retries_before_giving_up() -> None:
     search_service = FakePerIndexerSearchService(
         errors_by_indexer={1: ReleaseSearchUnavailableError("boom")}
     )
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory, retries=2)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory, retries=2
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
 
@@ -1604,7 +1631,11 @@ async def test_search_release_sources_counts_timeout_as_failure() -> None:
     directory = FakeIndexerDirectory([_indexer(1, "Slow")])
     search_service = FakePerIndexerSearchService(hangs=frozenset({1}), hang_seconds=0.05)
     use_case = SearchReleaseSourcesUseCase(
-        search_service, directory=directory, timeout_seconds=0.01, retries=0
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        timeout_seconds=0.01,
+        retries=0,
     )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
@@ -1623,7 +1654,9 @@ async def test_search_release_sources_skips_disabled_and_non_search_indexers() -
         ]
     )
     search_service = FakePerIndexerSearchService(results_by_indexer={1: [_result("ok", seeders=1)]})
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
 
@@ -1635,7 +1668,9 @@ async def test_search_release_sources_skips_disabled_and_non_search_indexers() -
 async def test_search_release_sources_propagates_list_indexers_failure() -> None:
     directory = FakeIndexerDirectory([], error=RuntimeError("prowlarr unreachable"))
     search_service = FakePerIndexerSearchService()
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory
+    )
 
     with pytest.raises(RuntimeError, match="prowlarr unreachable"):
         await use_case.execute(SearchReleaseSourcesCommand(query="test"))
@@ -1648,7 +1683,11 @@ async def test_search_release_sources_scoped_to_one_indexer_queries_only_it() ->
         results_by_indexer={1: [_result("fast", seeders=1)], 2: [_result("slow", seeders=9)]}
     )
     use_case = SearchReleaseSourcesUseCase(
-        search_service, directory=directory, timeout_seconds=10.0, indexer_timeout_seconds=45.0
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        timeout_seconds=10.0,
+        indexer_timeout_seconds=45.0,
     )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test", indexer_id=2))
@@ -1665,7 +1704,11 @@ async def test_search_release_sources_scoped_search_does_not_retry_a_timeout() -
     directory = FakeIndexerDirectory([_indexer(1, "Slow")])
     search_service = FakePerIndexerSearchService(hangs=frozenset({1}), hang_seconds=0.05)
     use_case = SearchReleaseSourcesUseCase(
-        search_service, directory=directory, indexer_timeout_seconds=0.01, retries=2
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        indexer_timeout_seconds=0.01,
+        retries=2,
     )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test", indexer_id=1))
@@ -1681,7 +1724,9 @@ async def test_search_release_sources_scoped_search_still_retries_errors() -> No
     search_service = FakePerIndexerSearchService(
         errors_by_indexer={1: ReleaseSearchUnavailableError("boom")}
     )
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory, retries=1)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory, retries=1
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test", indexer_id=1))
 
@@ -1693,7 +1738,9 @@ async def test_search_release_sources_scoped_search_still_retries_errors() -> No
 async def test_search_release_sources_scoped_to_an_unsearchable_indexer_reports_failure() -> None:
     directory = FakeIndexerDirectory([_indexer(1, "Off", enabled=False)])
     search_service = FakePerIndexerSearchService()
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test", indexer_id=1))
 
@@ -1711,7 +1758,9 @@ async def test_search_release_sources_scoped_to_a_blocked_indexer_skips_it() -> 
         [_indexer(1, "Banned", disabled_till=datetime(2026, 1, 1, 1, tzinfo=UTC))]
     )
     search_service = FakePerIndexerSearchService()
-    use_case = SearchReleaseSourcesUseCase(search_service, directory=directory, clock=lambda: now)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory, clock=lambda: now
+    )
 
     response = await use_case.execute(SearchReleaseSourcesCommand(query="test", indexer_id=1))
 

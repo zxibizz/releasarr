@@ -9,9 +9,11 @@ from loguru._logger import Logger
 
 from src.application.interfaces.media_requests import MediaRequestRecord, MediaRequestRepository
 from src.application.interfaces.sonarr import SonarrService
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.discover.dto import SeasonOptionDTO, SeriesSeasonsDTO
 from src.application.use_cases.discover.exceptions import (
     SeasonSelectionError,
+    SeasonsRequestedByOthersError,
     SeasonsUnmanageableError,
 )
 from src.application.use_cases.discover.request_state import requested_seasons_by_series
@@ -31,6 +33,9 @@ class UpdateRequestSeasonsCommand:
 
     season_numbers: list[int] = field(default_factory=list)
     monitor_new_seasons: bool = False
+    # What the caller may change: dropping a season deletes its request, which
+    # on a series several people asked for need not be the caller's.
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
 
 
 async def _resolve_series_request(
@@ -164,6 +169,7 @@ class UpdateRequestSeasonsUseCase:
         }
         added = sorted(desired - monitored_now)
         removed = sorted(monitored_now - desired)
+        await self._guard_removed(removed, requested, command.scope)
 
         await self._sonarr.apply_season_monitoring(
             series_id,
@@ -177,7 +183,7 @@ class UpdateRequestSeasonsUseCase:
             # short of episodes, and a request built now would record it empty.
             await self._sonarr.wait_for_series_episodes(series_id, added)
             await self._sync_sonarr.sync_series(
-                series_id, added, owner_user_id=record.owner_user_id
+                series_id, added, owner_user_id=record.owner_user_id, scope=command.scope
             )
 
         # Only the seasons that had a request to begin with; the rest were
@@ -216,6 +222,26 @@ class UpdateRequestSeasonsUseCase:
             )
 
         return await _describe_seasons(self._repository, self._sonarr, series_id)
+
+    async def _guard_removed(
+        self, removed: list[int], requested: dict[int, str], scope: RequestScope
+    ) -> None:
+        """Refuse a selection that would take somebody else's request away.
+
+        Refused whole, before Sonarr is written to: sparing just the request
+        would not save it, since the sync deletes one whose season is no longer
+        monitored.
+        """
+
+        others = []
+        for season in removed:
+            if season not in requested:
+                continue
+            request = await self._repository.get_request(requested[season])
+            if request is not None and not scope.permits(request.owner_user_id):
+                others.append(season)
+        if others:
+            raise SeasonsRequestedByOthersError(others)
 
 
 __all__ = [

@@ -60,6 +60,32 @@ class ReleaseDownloadConflictError(RuntimeError):
         self.release_id = release_id
 
 
+class ReleaseFoundForAnotherRequestError(RuntimeError):
+    """Raised when a grab names a search result found for a different request.
+
+    Grabbing it anyway would attach the torrent to a request the search was not
+    about, so the caller has to search for this one first.
+    """
+
+    def __init__(self, request_id: str, release_id: str):
+        message = (
+            f"Release '{release_id}' was found for another request; search for request "
+            f"'{request_id}' first"
+        )
+        super().__init__(message)
+        self.request_id = request_id
+        self.release_id = release_id
+
+
+class SharedReleaseError(RuntimeError):
+    """Raised when changing a release would change another user's request as well."""
+
+    def __init__(self, release_id: str):
+        message = f"Release '{release_id}' also belongs to another user's request"
+        super().__init__(message)
+        self.release_id = release_id
+
+
 class ReleaseDownloadFailedError(RuntimeError):
     """Raised when a release download fails unexpectedly."""
 
@@ -125,6 +151,8 @@ __all__ = [
     "ReleaseDownloadConflictError",
     "ReleaseDownloadFailedError",
     "ReleaseFileNotFoundError",
+    "ReleaseFoundForAnotherRequestError",
     "ReleaseNotFoundError",
     "ReleaseTorrentUnavailableError",
+    "SharedReleaseError",
 ]

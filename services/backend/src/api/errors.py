@@ -33,6 +33,7 @@ from src.application.use_cases.discover.exceptions import (
     MetadataProviderUnavailableError,
     NoQualityProfileError,
     SeasonSelectionError,
+    SeasonsRequestedByOthersError,
     SeasonsUnmanageableError,
 )
 from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredError
@@ -44,8 +45,10 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseDownloadConflictError,
     ReleaseDownloadFailedError,
     ReleaseFileNotFoundError,
+    ReleaseFoundForAnotherRequestError,
     ReleaseNotFoundError,
     ReleaseTorrentUnavailableError,
+    SharedReleaseError,
 )
 from src.application.use_cases.requests.exceptions import (
     EmptyUpdatePayloadError,
@@ -81,6 +84,13 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
     ReleaseActionNotAllowedError: (status.HTTP_409_CONFLICT, "release_action_conflict"),
     ReleaseConflictError: (status.HTTP_409_CONFLICT, "release_conflict"),
     ReleaseDownloadConflictError: (status.HTTP_409_CONFLICT, "release_download_conflict"),
+    ReleaseFoundForAnotherRequestError: (
+        status.HTTP_409_CONFLICT,
+        "release_found_for_another_request",
+    ),
+    # Not the 404 of a release out of sight: the caller sees this one, they only
+    # may not change it.
+    SharedReleaseError: (status.HTTP_403_FORBIDDEN, "release_shared"),
     ReleaseDownloadFailedError: (status.HTTP_500_INTERNAL_SERVER_ERROR, "release_download_failed"),
     ReleaseSearchUnavailableError: (status.HTTP_502_BAD_GATEWAY, "upstream_error"),
     ReleaseTorrentUnavailableError: (status.HTTP_404_NOT_FOUND, "torrent_not_available"),
@@ -98,6 +108,10 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
     NoQualityProfileError: (status.HTTP_400_BAD_REQUEST, "no_quality_profile"),
     InvalidRootFolderError: (status.HTTP_400_BAD_REQUEST, "invalid_root_folder"),
     SeasonSelectionError: (status.HTTP_400_BAD_REQUEST, "invalid_season_selection"),
+    SeasonsRequestedByOthersError: (
+        status.HTTP_403_FORBIDDEN,
+        "seasons_requested_by_others",
+    ),
     SeasonsUnmanageableError: (status.HTTP_409_CONFLICT, "seasons_unmanageable"),
     LibraryFolderUnavailableError: (status.HTTP_409_CONFLICT, "library_folder_unavailable"),
     IndexerNotFoundError: (status.HTTP_404_NOT_FOUND, "indexer_not_found"),

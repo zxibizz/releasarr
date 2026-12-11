@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, Path, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from src.api.dependencies import require_user
+from src.api.dependencies.access import (
+    RequestIdParam,
+    get_request_access,
+    require_request_change,
+    require_visible_request,
+)
 from src.api.errors import api_error
 from src.api.responses import error_responses
 from src.api.routes.discover import seasons_to_schema
@@ -31,7 +35,6 @@ from src.application.use_cases.requests import (
     ListRequestEpisodesUseCase,
     ListRequestsOptions,
     MediaRequestDTO,
-    MediaRequestNotFoundError,
     MediaRequestsPageDTO,
     MovieRequestDTO,
     SeasonEpisodesDTO,
@@ -39,6 +42,7 @@ from src.application.use_cases.requests import (
     UpdateMediaRequestCommand,
     UpdateMediaRequestUseCase,
 )
+from src.application.use_cases.requests.access import RequestAccess
 from src.core.container import AppContainer, get_container
 from src.domain.enums import MediaRequestStatus, MediaType, RequestSort
 from src.schemas.discover import (
@@ -186,6 +190,7 @@ SEASONS_RESPONSES = error_responses(
 UPDATE_SEASONS_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "The series has no such season.",
+        status.HTTP_403_FORBIDDEN: "A season left out is one somebody else requested.",
         status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: _UNMANAGEABLE_SEASONS,
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
@@ -226,25 +231,12 @@ EPISODES_RESPONSES = error_responses(
 )
 
 
-RequestIdParam = Annotated[str, Path(..., alias="requestId")]
-
-
 def _dto_to_schema(dto: MediaRequestDTO) -> MediaRequest:
     if isinstance(dto, MovieRequestDTO):
         return MovieRequest.model_validate(dto)
     if isinstance(dto, SeriesRequestDTO):
         return SeriesRequest.model_validate(dto)
     raise TypeError("Unsupported DTO type")
-
-
-def _guard_scope(principal: Principal, request_id: str, owner_user_id: str | None) -> None:
-    """Raise ``MediaRequestNotFoundError`` for a request outside the caller's scope.
-
-    Not-found rather than forbidden: a 403 would confirm the request exists.
-    """
-
-    if not principal.scope.permits(owner_user_id):
-        raise MediaRequestNotFoundError(request_id)
 
 
 def _episodes_to_schema(dto: SeasonEpisodesDTO) -> SeasonEpisodesResponse:
@@ -343,9 +335,11 @@ async def list_requests(
 )
 async def create_request(
     payload: MediaRequestCreate,
+    principal: Principal = Depends(require_user),
     create_use_case: CreateMediaRequestUseCase = Depends(_get_create_use_case),
 ) -> MediaRequest:
     command = _build_create_command(payload)
+    command.owner_user_id = principal.owner_id
     dto = await create_use_case.execute(command)
     return _dto_to_schema(dto)
 
@@ -354,14 +348,13 @@ async def create_request(
     "/{requestId}",
     response_model=MediaRequest,
     responses=GET_REQUEST_RESPONSES,
+    dependencies=[Depends(require_visible_request)],
 )
 async def get_request(
     request_id: RequestIdParam,
-    principal: Principal = Depends(require_user),
     get_use_case: GetMediaRequestUseCase = Depends(_get_get_use_case),
 ) -> MediaRequest:
     dto = await get_use_case.execute(request_id)
-    _guard_scope(principal, request_id, dto.owner_user_id)
     return _dto_to_schema(dto)
 
 
@@ -369,21 +362,18 @@ async def get_request(
     "/{requestId}",
     response_model=MediaRequest,
     responses=UPDATE_REQUEST_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def update_request(
     request_id: RequestIdParam,
     payload: MediaRequestUpdate,
     principal: Principal = Depends(require_user),
-    get_use_case: GetMediaRequestUseCase = Depends(_get_get_use_case),
     update_use_case: UpdateMediaRequestUseCase = Depends(_get_update_use_case),
 ) -> MediaRequest:
     if "owner_user_id" in payload.model_fields_set and not principal.is_admin:
         raise api_error(
             status.HTTP_403_FORBIDDEN, "forbidden", "Only an admin may reassign a request's owner"
         )
-    if principal.scope.is_restricted:
-        existing = await get_use_case.execute(request_id)
-        _guard_scope(principal, request_id, existing.owner_user_id)
     command = _build_update_command(payload)
     dto = await update_use_case.execute(request_id, command)
     return _dto_to_schema(dto)
@@ -393,16 +383,12 @@ async def update_request(
     "/{requestId}",
     status_code=status.HTTP_204_NO_CONTENT,
     responses=DELETE_REQUEST_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def delete_request(
     request_id: RequestIdParam,
-    principal: Principal = Depends(require_user),
-    get_use_case: GetMediaRequestUseCase = Depends(_get_get_use_case),
     delete_use_case: DeleteMediaRequestUseCase = Depends(_get_delete_use_case),
 ) -> Response:
-    if principal.scope.is_restricted:
-        existing = await get_use_case.execute(request_id)
-        _guard_scope(principal, request_id, existing.owner_user_id)
     await delete_use_case.execute(request_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -411,19 +397,23 @@ async def delete_request(
     "/{requestId}/seasons",
     response_model=SeriesSeasonsResponse,
     responses=SEASONS_RESPONSES,
+    dependencies=[Depends(require_visible_request)],
 )
 async def list_request_seasons(
     request_id: RequestIdParam,
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     seasons_use_case: ListRequestSeasonsUseCase = Depends(_get_seasons_use_case),
 ) -> SeriesSeasonsResponse:
     seasons = await seasons_use_case.execute(request_id)
-    return seasons_to_schema(seasons)
+    return await seasons_to_schema(seasons, principal, access)
 
 
 @router.get(
     "/{requestId}/episodes",
     response_model=SeasonEpisodesResponse,
     responses=EPISODES_RESPONSES,
+    dependencies=[Depends(require_visible_request)],
 )
 async def list_request_episodes(
     request_id: RequestIdParam,
@@ -437,34 +427,34 @@ async def list_request_episodes(
     "/{requestId}/seasons",
     response_model=SeriesSeasonsResponse,
     responses=UPDATE_SEASONS_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def update_request_seasons(
     request_id: RequestIdParam,
     payload: UpdateSeasonsPayload,
+    principal: Principal = Depends(require_user),
+    access: RequestAccess = Depends(get_request_access),
     update_seasons_use_case: UpdateRequestSeasonsUseCase = Depends(_get_update_seasons_use_case),
 ) -> SeriesSeasonsResponse:
     command = UpdateRequestSeasonsCommand(
         season_numbers=list(payload.season_numbers),
         monitor_new_seasons=payload.monitor_new_seasons,
+        scope=principal.change_scope,
     )
     seasons = await update_seasons_use_case.execute(request_id, command)
-    return seasons_to_schema(seasons)
+    return await seasons_to_schema(seasons, principal, access)
 
 
 @router.get(
     "/{requestId}/library-folder",
     response_model=LibraryFolder,
     responses=LIBRARY_FOLDER_RESPONSES,
+    dependencies=[Depends(require_visible_request)],
 )
 async def get_request_library_folder(
     request_id: RequestIdParam,
-    principal: Principal = Depends(require_user),
-    get_use_case: GetMediaRequestUseCase = Depends(_get_get_use_case),
     folder_use_case: GetLibraryFolderUseCase = Depends(_get_library_folder_use_case),
 ) -> LibraryFolder:
-    if principal.scope.is_restricted:
-        existing = await get_use_case.execute(request_id)
-        _guard_scope(principal, request_id, existing.owner_user_id)
     return _library_folder_to_schema(await folder_use_case.execute(request_id))
 
 
@@ -472,17 +462,14 @@ async def get_request_library_folder(
     "/{requestId}/library-folder",
     response_model=LibraryFolder,
     responses=MOVE_LIBRARY_FOLDER_RESPONSES,
+    dependencies=[Depends(require_request_change)],
 )
 async def move_request_library_folder(
     request_id: RequestIdParam,
     payload: MoveLibraryFolderPayload,
     principal: Principal = Depends(require_user),
-    get_use_case: GetMediaRequestUseCase = Depends(_get_get_use_case),
     move_use_case: MoveLibraryFolderUseCase = Depends(_get_move_library_folder_use_case),
 ) -> LibraryFolder:
-    if principal.scope.is_restricted:
-        existing = await get_use_case.execute(request_id)
-        _guard_scope(principal, request_id, existing.owner_user_id)
     command = MoveLibraryFolderCommand(
         root_folder_path=payload.root_folder_path,
         allowed_root_folders=allowed_root_folders(principal.user),

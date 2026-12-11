@@ -955,7 +955,6 @@ class InMemoryReleaseSearchService(ReleaseSearchService):
     _registry: dict[tuple[str, str | None], list[ReleaseSearchResultRecord]] = field(
         default_factory=dict,
     )
-    _cache: dict[str, ReleaseSearchResultRecord] = field(default_factory=dict)
     _torrents: dict[str, bytes] = field(default_factory=dict)
 
     def register_results(
@@ -966,8 +965,6 @@ class InMemoryReleaseSearchService(ReleaseSearchService):
         results: list[ReleaseSearchResultRecord],
     ) -> None:
         self._registry[(query, request_id)] = list(results)
-        for result in results:
-            self._cache[result.release_id] = result
 
     async def search(
         self,
@@ -978,9 +975,6 @@ class InMemoryReleaseSearchService(ReleaseSearchService):
     ) -> ReleaseSearchResults:
         matches = self._registry.get((query, request_id), [])
         return ReleaseSearchResults(results=list(matches), query=query, total_results=len(matches))
-
-    def resolve(self, release_id: str) -> ReleaseSearchResultRecord | None:
-        return self._cache.get(release_id)
 
     def register_torrent(self, release_id: str, data: bytes) -> None:
         self._torrents[release_id] = data

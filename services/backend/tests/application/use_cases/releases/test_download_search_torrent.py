@@ -14,6 +14,7 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseNotFoundError,
     ReleaseTorrentUnavailableError,
 )
+from src.application.use_cases.releases.found_releases import FoundReleases
 from tests.fakes import InMemoryReleaseSearchService
 
 
@@ -41,17 +42,20 @@ def torrent_bytes(tmp_path) -> bytes:
     return Torrent.create_from(directory).to_string()
 
 
-def service_with(record: ReleaseSearchResultRecord) -> InMemoryReleaseSearchService:
-    service = InMemoryReleaseSearchService()
-    service.register_results("q", request_id="req-1", results=[record])
-    return service
+def found_with(record: ReleaseSearchResultRecord) -> FoundReleases:
+    found = FoundReleases()
+    found.remember("user-1", "req-1", [record])
+    return found
 
 
 async def test_returns_the_torrent_named_after_its_own_name(torrent_bytes: bytes) -> None:
-    service = service_with(result(torrent_file_url="memory://rel-1"))
+    service, found = (
+        InMemoryReleaseSearchService(),
+        found_with(result(torrent_file_url="memory://rel-1")),
+    )
     service.register_torrent("rel-1", torrent_bytes)
 
-    dto = await DownloadSearchTorrentUseCase(service).execute("rel-1")
+    dto = await DownloadSearchTorrentUseCase(service, found).execute("rel-1", "user-1")
 
     assert dto.content == torrent_bytes
     # The torrent's own name, with what a filesystem or a header cannot take replaced.
@@ -59,37 +63,49 @@ async def test_returns_the_torrent_named_after_its_own_name(torrent_bytes: bytes
 
 
 async def test_an_unknown_result_is_not_found() -> None:
-    service = service_with(result(torrent_file_url="memory://rel-1"))
+    service, found = (
+        InMemoryReleaseSearchService(),
+        found_with(result(torrent_file_url="memory://rel-1")),
+    )
 
     with pytest.raises(ReleaseNotFoundError):
-        await DownloadSearchTorrentUseCase(service).execute("rel-2")
+        await DownloadSearchTorrentUseCase(service, found).execute("rel-2", "user-1")
 
 
 async def test_a_magnet_only_result_has_no_torrent() -> None:
-    service = service_with(result(torrent_file_url=None))
+    service, found = InMemoryReleaseSearchService(), found_with(result(torrent_file_url=None))
 
     with pytest.raises(ReleaseTorrentUnavailableError):
-        await DownloadSearchTorrentUseCase(service).execute("rel-1")
+        await DownloadSearchTorrentUseCase(service, found).execute("rel-1", "user-1")
 
 
 async def test_a_failed_fetch_propagates() -> None:
-    service = service_with(result(torrent_file_url="memory://rel-1"))
+    service, found = (
+        InMemoryReleaseSearchService(),
+        found_with(result(torrent_file_url="memory://rel-1")),
+    )
 
     with pytest.raises(TorrentFetchError):
-        await DownloadSearchTorrentUseCase(service).execute("rel-1")
+        await DownloadSearchTorrentUseCase(service, found).execute("rel-1", "user-1")
 
 
 async def test_an_answer_that_is_not_a_torrent_is_not_passed_on() -> None:
-    service = service_with(result(torrent_file_url="memory://rel-1"))
+    service, found = (
+        InMemoryReleaseSearchService(),
+        found_with(result(torrent_file_url="memory://rel-1")),
+    )
     service.register_torrent("rel-1", b"<html>indexer error</html>")
 
     with pytest.raises(TorrentFetchError):
-        await DownloadSearchTorrentUseCase(service).execute("rel-1")
+        await DownloadSearchTorrentUseCase(service, found).execute("rel-1", "user-1")
 
 
 async def test_an_unconfigured_prowlarr_is_reported() -> None:
-    service = service_with(result(torrent_file_url="memory://rel-1"))
+    service, found = (
+        InMemoryReleaseSearchService(),
+        found_with(result(torrent_file_url="memory://rel-1")),
+    )
     service.is_configured = False  # type: ignore[misc]
 
     with pytest.raises(ProwlarrNotConfiguredError):
-        await DownloadSearchTorrentUseCase(service).execute("rel-1")
+        await DownloadSearchTorrentUseCase(service, found).execute("rel-1", "user-1")

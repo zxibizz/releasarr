@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.application.use_cases.auth.permissions import RequestScope
 from src.domain.enums import ExistingReleasesAction, ReleaseStatus
@@ -14,6 +14,7 @@ class ListReleasesOptions:
     per_page: int | None = None
     status: ReleaseStatus | None = None
     request_id: str | None = None
+    owner_user_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -24,6 +25,9 @@ class CreateReleaseCommand:
     id: str | None = None
     source: str | None = None
     quality: str | None = None
+    # What the caller may change: a torrent somebody else is already
+    # downloading cannot be registered a second time as the caller's own.
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
 
 
 @dataclass(slots=True)
@@ -55,12 +59,18 @@ class SearchReleaseSourcesCommand:
     # Scopes the search to one indexer, so a client can show each indexer's
     # results as they arrive instead of waiting for the slowest one.
     indexer_id: int | None = None
+    # Whose search it is. The results are kept for this user alone, and without
+    # one they are not kept at all.
+    user_id: str | None = None
 
 
 @dataclass(slots=True)
 class QueueReleaseDownloadCommand:
     request_id: str
     release_id: str
+    # Whose search the release came from: only they can grab what they found.
+    user_id: str
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
     existing_releases: ExistingReleasesAction | None = None
 
 
@@ -71,6 +81,7 @@ class QueueManualReleaseCommand:
     request_id: str
     magnet_link: str | None = None
     torrent_file_base64: str | None = None
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
     existing_releases: ExistingReleasesAction | None = None
 
 

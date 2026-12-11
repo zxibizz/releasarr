@@ -17,6 +17,7 @@ from src.application.interfaces.media_requests import (
 )
 from src.application.interfaces.radarr import MovieDetails, RadarrService
 from src.application.interfaces.tmdb import TmdbMovieMetadata, TmdbService
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.use_cases.requests.state import ArrCompletion
 from src.application.utility.localization import (
@@ -119,17 +120,23 @@ class SyncRadarrMediaRequestsUseCase:
         return result
 
     async def sync_movie_by_id(
-        self, movie_id: int, *, owner_user_id: str | None = None
+        self,
+        movie_id: int,
+        *,
+        owner_user_id: str | None = None,
+        scope: RequestScope = RequestScope.unrestricted(),
     ) -> str | None:
         """Create or refresh the request for a single movie.
 
         Serves the add-request flow, where the request has to exist by the time
         the call returns. Completing and pruning belong to the full sweep alone.
+        ``scope`` is what the caller may change: asking for a movie again reopens
+        its completed request only if it is one of those.
         """
 
         self._metadata_cache.clear()
         details = await self._radarr.get_movie(movie_id)
-        await self._sync_movie(details, owner_user_id=owner_user_id, reopen_completed=True)
+        await self._sync_movie(details, owner_user_id=owner_user_id, reopen_within=scope)
 
         record = await self._repository.find_by_radarr(radarr_movie_id=movie_id)
         return None if record is None else record.id
@@ -140,7 +147,7 @@ class SyncRadarrMediaRequestsUseCase:
         *,
         owner_user_id: str | None = None,
         verdicts: dict[str, ArrCompletion] | None = None,
-        reopen_completed: bool = False,
+        reopen_within: RequestScope | None = None,
     ) -> str:
         """Create or update a Radarr-backed request for a single movie."""
 
@@ -204,7 +211,11 @@ class SyncRadarrMediaRequestsUseCase:
         # As on the Sonarr side, an explicit re-request of a completed movie is
         # user intent and is written directly.
         status: MediaRequestStatus | _Unset = UNSET
-        if reopen_completed and existing.status is MediaRequestStatus.COMPLETED:
+        if (
+            reopen_within is not None
+            and reopen_within.permits(existing.owner_user_id)
+            and existing.status is MediaRequestStatus.COMPLETED
+        ):
             status = MediaRequestStatus.PENDING
 
         update = UpdateMediaRequestData(

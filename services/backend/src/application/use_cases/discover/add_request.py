@@ -9,6 +9,7 @@ from loguru._logger import Logger
 from src.application.interfaces.media_requests import MediaRequestRepository
 from src.application.interfaces.radarr import RadarrService
 from src.application.interfaces.sonarr import SeriesDetails, SonarrService
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.discover.exceptions import (
     DisallowedRootFolderError,
     InvalidRootFolderError,
@@ -36,6 +37,8 @@ class AddMediaRequestCommand:
     owner_user_id: str | None = None
     # None means the caller is unrestricted; see allowed_root_folders().
     allowed_root_folders: list[str] | None = None
+    # What the caller may change, which an existing request need not be part of.
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
 
 
 class AddMediaRequestUseCase:
@@ -129,7 +132,7 @@ class AddMediaRequestUseCase:
             await self._confine_to_requested_seasons(command, series_id, seasons, details)
 
         request_ids = await self._sync_sonarr.sync_series(
-            series_id, seasons, owner_user_id=command.owner_user_id
+            series_id, seasons, owner_user_id=command.owner_user_id, scope=command.scope
         )
         self._logger.info(
             "Added series requests",
@@ -210,7 +213,7 @@ class AddMediaRequestUseCase:
             await self._radarr.set_movie_monitored(movie_id)
 
         request_id = await self._sync_radarr.sync_movie_by_id(
-            movie_id, owner_user_id=command.owner_user_id
+            movie_id, owner_user_id=command.owner_user_id, scope=command.scope
         )
         self._logger.info(
             "Added movie request",

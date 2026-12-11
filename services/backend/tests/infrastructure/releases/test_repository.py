@@ -183,6 +183,70 @@ async def test_list_releases_filters_by_request(
 
 
 @pytest.mark.asyncio
+async def test_list_releases_filters_by_owner(
+    repository: SqlAlchemyReleaseRepository,
+    db_manager: DBManager,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    owners = {"req-alice": "alice", "req-bob": "bob"}
+    await seed_requests([*owners, "req-nobody"])
+    async with db_manager.transaction() as session:
+        for request_id, owner in owners.items():
+            session.add(models.User(id=owner, username=owner, password_hash="unused"))
+            await session.flush()
+            request = await session.get(models.MediaRequest, request_id)
+            assert request is not None
+            request.owner_user_id = owner
+    links = {"mine": ["req-alice"], "theirs": ["req-bob"], "both": ["req-alice", "req-bob"]}
+    for release_id, request_ids in {**links, "nobodys": ["req-nobody"]}.items():
+        await repository.create_release(
+            CreateReleaseData(
+                magnet_link=f"magnet:?xt=urn:btih:ABC{release_id}",
+                request_ids=request_ids,
+                id=release_id,
+                name=release_id,
+                source="Indexer",
+                quality="1080p",
+            )
+        )
+
+    async def listed(request_id: str | None, owner: str | None) -> tuple[set[str], int]:
+        releases, total = await repository.list_releases(
+            page=1, per_page=10, status=None, request_id=request_id, owner_user_id=owner
+        )
+        return {release.id for release in releases}, total
+
+    assert await listed(None, "alice") == ({"mine", "both"}, 2)
+    # "both" serves one of alice's requests as well, but is not listed under bob's.
+    assert await listed("req-bob", "alice") == (set(), 0)
+    assert await listed("req-bob", None) == ({"theirs", "both"}, 2)
+    assert (await listed(None, None))[1] == 4
+
+
+@pytest.mark.asyncio
+async def test_releases_are_found_by_info_hash_whatever_its_case(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    await seed_requests(["req-1"])
+    await repository.create_release(
+        CreateReleaseData(
+            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890",
+            request_ids=["req-1"],
+            id="rel-1",
+            name="rel-1",
+            source="Indexer",
+            quality="1080p",
+        )
+    )
+
+    for info_hash in ("ABCDEF1234567890", "abcdef1234567890"):
+        (release,) = await repository.get_releases_by_info_hash(info_hash)
+        assert release.id == "rel-1"
+    assert await repository.get_releases_by_info_hash("ABCDEF") == []
+
+
+@pytest.mark.asyncio
 async def test_get_release_returns_none_when_missing(
     repository: SqlAlchemyReleaseRepository,
 ) -> None:

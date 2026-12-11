@@ -18,6 +18,7 @@ from src.application.interfaces.request_warnings import RequestWarningRepository
 from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.replace_existing import ExistingReleaseReplacer
 from src.application.use_cases.releases.warnings import RequestWarningSynchronizer
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.use_cases.requests.state import RequestStateDeriver
 from src.application.use_cases.tasks.enqueue_sync import EnqueueSyncJobUseCase
@@ -63,6 +64,15 @@ def stub_recompute_state() -> RecomputeRequestStateUseCase:
     """A `RecomputeRequestStateUseCase` double that never writes anything."""
 
     return create_autospec(RecomputeRequestStateUseCase, instance=True)
+
+
+def stub_request_access() -> RequestAccess:
+    """A `RequestAccess` double that lets the caller reach everything."""
+
+    access = create_autospec(RequestAccess, instance=True)
+    access.torrent_is_taken.return_value = False
+    access.visible_requests.side_effect = lambda scope, request_ids: set(request_ids)
+    return access
 
 
 def stub_auto_mapper() -> ReleaseAutoMapper:
@@ -115,6 +125,7 @@ __all__ = [
     "stub_radarr",
     "stub_recompute_state",
     "stub_release_repository",
+    "stub_request_access",
     "stub_warning_repository",
     "stub_warning_synchronizer",
 ]

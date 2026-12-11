@@ -13,6 +13,7 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseNotFoundError,
     ReleaseTorrentUnavailableError,
 )
+from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.utility.torrent import parse_torrent
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent
@@ -32,22 +33,31 @@ class DownloadSearchTorrentUseCase:
     """Fetch a search result's .torrent through Prowlarr on the caller's behalf.
 
     Prowlarr's download link carries its API key, so the caller is never given
-    it. The link is resolved here from a result this process returned, never
+    it. The link is resolved here from a result of the caller's own search, never
     taken from the caller, which keeps this from fetching anything Prowlarr did
     not offer.
     """
 
-    def __init__(self, search_service: ReleaseSearchService, logger: Logger | None = None) -> None:
+    def __init__(
+        self,
+        search_service: ReleaseSearchService,
+        found_releases: FoundReleases,
+        logger: Logger | None = None,
+    ) -> None:
         self._search_service = search_service
+        self._found_releases = found_releases
         self._logger = logger or get_logger(LogComponent.USECASE_RELEASE_SEARCH)
 
-    async def execute(self, release_id: str) -> SearchTorrentDTO:
+    async def execute(self, release_id: str, user_id: str) -> SearchTorrentDTO:
         if not self._search_service.is_configured:
             raise ProwlarrNotConfiguredError
 
-        candidate = self._search_service.resolve(release_id)
-        if candidate is None:
+        found = self._found_releases.find(user_id, release_id)
+        if not found:
             raise ReleaseNotFoundError(release_id)
+        # Found for several requests it is still the one torrent; the latest
+        # search has the freshest link to it.
+        candidate = list(found.values())[-1]
         if not candidate.torrent_file_url:
             raise ReleaseTorrentUnavailableError(release_id)
 

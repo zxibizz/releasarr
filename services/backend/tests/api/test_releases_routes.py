@@ -477,7 +477,7 @@ async def test_download_search_torrent_returns_the_file(api_client: AsyncClient)
     release_ids: list[str] = []
 
     class FakeDownload:
-        async def execute(self, release_id: str) -> SearchTorrentDTO:
+        async def execute(self, release_id: str, user_id: str) -> SearchTorrentDTO:
             release_ids.append(release_id)
             return SearchTorrentDTO(filename="Шоу S01.torrent", content=b"d4:infod...e")
 
@@ -519,7 +519,7 @@ async def test_download_search_torrent_maps_errors(
     api_client: AsyncClient, error: Exception, status_code: int, code: str
 ) -> None:
     class FakeDownload:
-        async def execute(self, release_id: str) -> SearchTorrentDTO:
+        async def execute(self, release_id: str, user_id: str) -> SearchTorrentDTO:
             raise error
 
     with override_dependency(_download_search_torrent_use_case, FakeDownload()):

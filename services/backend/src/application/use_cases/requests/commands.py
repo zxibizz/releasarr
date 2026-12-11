@@ -32,6 +32,7 @@ class CreateMovieRequestCommand:
     year: int
     runtime: int
     imdb_id: str
+    owner_user_id: str | None = None
     overview: str | None = None
     poster_url: str | None = None
     genres: list[str] | None = None
@@ -47,6 +48,7 @@ class CreateSeriesRequestCommand:
     series_title: str
     series_year: int
     imdb_id: str
+    owner_user_id: str | None = None
     overview: str | None = None
     poster_url: str | None = None
     genres: list[str] | None = None

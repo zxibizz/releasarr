@@ -9,6 +9,7 @@ from src.application.use_cases.releases.commands import CreateReleaseCommand
 from src.application.use_cases.releases.dto import ReleaseDTO
 from src.application.use_cases.releases.exceptions import ReleaseConflictError
 from src.application.use_cases.releases.mappers import record_to_dto
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.magnet import parse_magnet
 from src.core.logging import get_logger
@@ -23,9 +24,11 @@ class CreateReleaseUseCase:
     def __init__(
         self,
         repository: ReleaseRepository,
+        access: RequestAccess,
         recompute_state: RecomputeRequestStateUseCase,
     ) -> None:
         self._repository = repository
+        self._access = access
         self._recompute_state = recompute_state
 
     async def execute(self, command: CreateReleaseCommand) -> ReleaseDTO:
@@ -37,6 +40,8 @@ class CreateReleaseUseCase:
         release_id = command.id or magnet.info_hash
 
         if await self._repository.get_release(release_id) is not None:
+            raise ReleaseConflictError(release_id)
+        if await self._access.torrent_is_taken(command.scope, magnet.info_hash):
             raise ReleaseConflictError(release_id)
 
         data = CreateReleaseData(

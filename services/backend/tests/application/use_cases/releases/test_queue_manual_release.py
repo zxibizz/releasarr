@@ -33,6 +33,7 @@ from tests.builders import (
     stub_existing_release_replacer,
     stub_media_request_repository,
     stub_recompute_state,
+    stub_request_access,
     stub_warning_repository,
 )
 from tests.fakes import UnusedReleaseDownloadCalls, UnusedReleaseRepositoryCalls
@@ -190,6 +191,7 @@ def build_use_case(
     overrides.setdefault("auto_mapper", stub_auto_mapper())
     overrides.setdefault("existing_release_replacer", stub_existing_release_replacer())
     overrides.setdefault("recompute_state", stub_recompute_state())
+    overrides.setdefault("access", stub_request_access())
     return QueueManualReleaseUseCase(repository, download_service, **overrides)
 
 

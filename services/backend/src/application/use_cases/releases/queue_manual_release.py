@@ -22,6 +22,7 @@ from src.application.use_cases.releases.exceptions import (
 from src.application.use_cases.releases.grab import ReleaseGrabFinalizer, to_release_files
 from src.application.use_cases.releases.mappers import queued_download_to_async_operation
 from src.application.use_cases.releases.replace_existing import ExistingReleaseReplacer
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.magnet import parse_magnet
 from src.application.utility.torrent import decode_torrent_base64, parse_torrent
@@ -42,12 +43,14 @@ class QueueManualReleaseUseCase:
         self,
         repository: ReleaseRepository,
         download_service: ReleaseDownloadService,
+        access: RequestAccess,
         auto_mapper: ReleaseAutoMapper,
         existing_release_replacer: ExistingReleaseReplacer,
         recompute_state: RecomputeRequestStateUseCase,
     ) -> None:
         self._repository = repository
         self._download_service = download_service
+        self._access = access
         self._finalizer = ReleaseGrabFinalizer(auto_mapper, recompute_state)
         self._existing_release_replacer = existing_release_replacer
 
@@ -86,7 +89,13 @@ class QueueManualReleaseUseCase:
         release_id = magnet.info_hash
         name = name or magnet.display_name
 
+        # Before anything reaches the client, where a torrent added for a
+        # request that turns out not to exist would be nobody's.
+        await self._access.require_request(command.scope, command.request_id)
+
         if await self._repository.get_release(release_id) is not None:
+            raise ReleaseDownloadConflictError(command.request_id, release_id)
+        if await self._access.torrent_is_taken(command.scope, release_id):
             raise ReleaseDownloadConflictError(command.request_id, release_id)
 
         # A new grab must not silently pile onto whatever this request already

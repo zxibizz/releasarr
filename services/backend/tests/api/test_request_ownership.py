@@ -1,0 +1,935 @@
+"""Who may reach which request and release, through the real use cases.
+
+Everything below the HTTP routes is real here, down to an in-memory database;
+only the services outside releasarr are stand-ins. The point of each refusal is
+as much what did *not* happen as the status code, so the tests compare every
+table, and every call made to a stand-in, before and after.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
+from httpx import AsyncClient, Response
+from sqlalchemy import select
+
+from src.api.app import app
+from src.api.dependencies.access import (
+    get_request_access,
+    require_release_change,
+    require_request_change,
+    require_visible_release,
+    require_visible_request,
+)
+from src.api.dependencies.auth import get_principal
+from src.api.routes import discover, releases, requests
+from src.application.interfaces.indexers import IndexerRecord
+from src.application.interfaces.media_requests import CreateMediaRequestData, UpdateMediaRequestData
+from src.application.interfaces.radarr import ArrRootFolder
+from src.application.interfaces.releases import (
+    CreateReleaseData,
+    ReleaseFileRecord,
+    ReleaseSearchResultRecord,
+)
+from src.application.interfaces.sonarr import SeriesLookup
+from src.application.interfaces.tvdb import TvdbSearchResult
+from src.application.interfaces.users import CreateUserData
+from src.application.use_cases.auth import Principal
+from src.application.use_cases.auth.permissions import RequestScope, build_service_principal
+from src.core.container import AppContainer
+from src.db import Base
+from src.db.session import DBManager
+from src.domain.enums import MediaRequestStatus, MediaType, UserRole
+from src.settings.config import get_settings
+from tests.fakes import (
+    FakeSonarrService,
+    FakeTmdbService,
+    FakeTvdbService,
+    InMemoryReleaseDownloadService,
+    InMemoryReleaseLifecycleService,
+    InMemoryReleaseSearchService,
+    UnusedIndexerDirectoryCalls,
+    make_series_details,
+)
+
+SERIES_ID = 12
+# alice and bob own a season each, the third came in from Sonarr and has no owner.
+REQUESTS = {"req-alice": "alice", "req-bob": "bob", "req-nobody": None}
+RELEASES = {
+    "rel-alice": ["req-alice"],
+    "rel-bob": ["req-bob"],
+    "rel-nobody": ["req-nobody"],
+    "rel-shared": ["req-alice", "req-bob"],
+    # What mapping a season pack alice grabbed leaves behind.
+    "rel-pack": ["req-alice", "req-nobody"],
+}
+USERS = ("alice", "bob", "viewer", "admin")
+
+
+def info_hash(name: str) -> str:
+    return hashlib.sha1(name.encode()).hexdigest()
+
+
+def magnet(name: str) -> str:
+    return f"magnet:?xt=urn:btih:{info_hash(name)}&dn={name}"
+
+
+class RecordingDownloads(InMemoryReleaseDownloadService):
+    def __init__(self, download_dir: Path, calls: list[tuple[str, ...]]) -> None:
+        super().__init__(download_dir=download_dir)
+        self.calls = calls
+
+    async def queue_download(
+        self,
+        request_id: str,
+        release_id: str,
+        magnet_link: str,
+        torrent_bytes: bytes | None = None,
+    ) -> Any:
+        self.calls.append(("queue", request_id, release_id))
+        return await super().queue_download(request_id, release_id, magnet_link, torrent_bytes)
+
+    async def delete_download(self, release_id: str) -> None:
+        self.calls.append(("delete", release_id))
+
+
+class RecordingLifecycle(InMemoryReleaseLifecycleService):
+    def __init__(self, calls: list[tuple[str, ...]]) -> None:
+        super().__init__()
+        self.calls = calls
+
+    async def pause(self, release_id: str) -> bool:
+        self.calls.append(("pause", release_id))
+        return True
+
+    async def resume(self, release_id: str) -> bool:
+        self.calls.append(("resume", release_id))
+        return True
+
+
+class EmptyIndexerDirectory(UnusedIndexerDirectoryCalls):
+    is_configured = True
+
+    async def list_indexers(self) -> list[IndexerRecord]:
+        return [IndexerRecord(indexer_id=1, name="Indexer", enabled=True, supports_search=True)]
+
+
+class OneIndexerSearch(InMemoryReleaseSearchService):
+    """Answers every query with the same results, whoever asks and what for.
+
+    That is what a tracker does, and what made one caller's search able to
+    overwrite another's.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found = ["cand-1"]
+
+    async def search(
+        self,
+        query: str,
+        request_id: str | None = None,
+        indexer_id: int | None = None,
+        timeout_seconds: float | None = None,
+    ) -> Any:
+        self.register_results(
+            query,
+            request_id=request_id,
+            results=[make_candidate(name, request_id) for name in self.found],
+        )
+        return await super().search(query, request_id)
+
+
+def make_candidate(
+    release_id: str, request_id: str | None, *, of: str | None = None
+) -> ReleaseSearchResultRecord:
+    """A search result, for the torrent ``of`` another release when named."""
+
+    return ReleaseSearchResultRecord(
+        release_id=release_id,
+        release_name=f"Example.Show.{release_id}",
+        size="1 GB",
+        magnet_link=magnet(of or release_id),
+        torrent_file_url=None,
+        info_url=None,
+        seeders=1,
+        leechers=0,
+        quality="1080p",
+        source="Indexer",
+        request_id=request_id,
+    )
+
+
+@dataclass(slots=True)
+class World:
+    """The seeded application, and whoever is calling it."""
+
+    container: AppContainer
+    client: AsyncClient
+    search: OneIndexerSearch
+    sonarr: FakeSonarrService
+    calls: list[tuple[str, ...]] = field(default_factory=list)
+
+    async def call(
+        self, user: str, method: str, path: str, json: dict[str, Any] | None = None
+    ) -> Response:
+        if user == "service":
+            principal = build_service_principal()
+        else:
+            record = await self.container.repositories.users.get_user(user)
+            assert record is not None
+            principal = Principal(user=record, via="session")
+        app.dependency_overrides[get_principal] = lambda: principal
+        return await self.client.request(method, path, json=json)
+
+    async def state(self) -> list[Any]:
+        """Everything a request could have changed."""
+
+        rows: list[Any] = []
+        async with self.container.db_manager.session() as session:
+            for table in Base.metadata.sorted_tables:
+                result = await session.execute(select(table))
+                rows.append((table.name, sorted(repr(tuple(row)) for row in result)))
+        sonarr = self.sonarr
+        return [
+            rows,
+            list(self.calls),
+            [list(sonarr.added), list(sonarr.monitored), list(sonarr.deleted), list(sonarr.moved)],
+        ]
+
+    async def request_ids(self) -> set[str]:
+        records, _ = await self.container.repositories.media_requests.list_requests(
+            page=1, per_page=100, status=None, media_type=None
+        )
+        return {record.id for record in records}
+
+    async def release_requests(self, release_id: str) -> list[str] | None:
+        record = await self.container.repositories.releases.get_release(release_id)
+        return sorted(record.request_ids) if record else None
+
+    async def owner(self, request_id: str) -> str | None:
+        record = await self.container.repositories.media_requests.get_request(request_id)
+        assert record is not None
+        return record.owner_user_id
+
+    async def set_status(self, request_id: str, status: MediaRequestStatus) -> None:
+        await self.container.repositories.media_requests.update_request(
+            request_id, UpdateMediaRequestData(status=status)
+        )
+
+
+async def add_request(
+    container: AppContainer, request_id: str, owner: str | None, season: int | None
+) -> None:
+    await container.repositories.media_requests.create_request(
+        CreateMediaRequestData(
+            id=request_id,
+            media_type=MediaType.SERIES if season else MediaType.MOVIE,
+            title="Example Show",
+            year=2020,
+            overview=None,
+            poster_url=None,
+            genres=[],
+            runtime_minutes=None,
+            imdb_id=None,
+            season_number=season,
+            total_episodes=10 if season else None,
+            series_title="Example Show" if season else None,
+            series_year=2020 if season else None,
+            status=MediaRequestStatus.SEARCHING,
+            sonarr_series_id=SERIES_ID if season else None,
+            owner_user_id=owner,
+        )
+    )
+
+
+async def add_release(
+    container: AppContainer,
+    release_id: str,
+    request_ids: list[str],
+    seasons: tuple[int, ...] = (1,),
+) -> None:
+    await container.repositories.releases.create_release(
+        data=CreateReleaseData(
+            magnet_link=magnet(release_id),
+            request_ids=request_ids,
+            id=release_id,
+            name=release_id,
+            source="Indexer",
+            quality="1080p",
+            files=[
+                ReleaseFileRecord(
+                    id=f"{release_id}-file" if season == 1 else f"{release_id}-file-{season}",
+                    name=f"Example.Show.S{season:02}E01.mkv",
+                    size_bytes=1,
+                    path=f"Example.Show.S{season:02}E01.mkv",
+                    mapping=None,
+                )
+                for season in seasons
+            ],
+        )
+    )
+
+
+@pytest.fixture()
+async def world(db_manager: DBManager, api_client: AsyncClient, tmp_path: Path) -> Any:
+    container = AppContainer(settings=get_settings())
+    container.db_manager = db_manager
+
+    details = make_series_details(
+        SERIES_ID,
+        seasons={number: (10, True) for number in (1, 2, 3)},
+        downloaded_seasons=[1, 2, 3],
+    )
+    details.root_folder_path, details.path = "/tv", "/tv/Example Show"
+    lookup = SeriesLookup(
+        tvdb_id=555,
+        title="Example Show",
+        existing_series_id=SERIES_ID,
+        season_numbers=[1, 2, 3],
+        monitored_seasons=[1, 2, 3],
+    )
+    sonarr = FakeSonarrService(
+        catalogue={SERIES_ID: details},
+        lookups={555: lookup},
+        search_results=[lookup],
+        root_folders=[ArrRootFolder(path="/tv"), ArrRootFolder(path="/anime")],
+    )
+    search = OneIndexerSearch()
+    world = World(container=container, client=api_client, search=search, sonarr=sonarr)
+
+    services: Any = container.services
+    services.sonarr = sonarr
+    services.tvdb = FakeTvdbService(
+        search_results=[TvdbSearchResult(tvdb_id=555, name="Example Show", year=2020)],
+        is_configured=True,
+    )
+    services.tmdb = FakeTmdbService(is_configured=False)
+    services.release_search = search
+    services.indexer_directory = EmptyIndexerDirectory()
+    services.release_download = RecordingDownloads(tmp_path, world.calls)
+    services.release_lifecycle = RecordingLifecycle(world.calls)
+
+    for user in USERS:
+        await container.repositories.users.create_user(
+            CreateUserData(
+                id=user,
+                username=user,
+                password_hash="unused",
+                role=UserRole.ADMIN if user == "admin" else UserRole.USER,
+                can_view_all_requests=user == "viewer",
+            )
+        )
+    for season, (request_id, owner) in enumerate(REQUESTS.items(), start=1):
+        await add_request(container, request_id, owner, season)
+    for release_id, request_ids in RELEASES.items():
+        await add_release(container, release_id, request_ids)
+
+    overrides: dict[Any, Any] = {
+        module._get_container: lambda: container for module in (discover, releases, requests)
+    }
+    overrides[get_request_access] = lambda: container.use_cases.media_requests.access
+    app.dependency_overrides.update(overrides)
+    try:
+        yield world
+    finally:
+        for dependency in overrides:
+            app.dependency_overrides.pop(dependency, None)
+
+
+def encoded(release_id: str) -> str:
+    return quote(base64.b64encode(release_id.encode()).decode(), safe="")
+
+
+# --- Every route naming a request -------------------------------------------
+
+
+REQUEST_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
+    ("GET", "", None),
+    ("GET", "/seasons", None),
+    ("GET", "/episodes", None),
+    ("GET", "/library-folder", None),
+    ("GET", "/releases", None),
+    ("PATCH", "", {"title": "Another Show"}),
+    ("PUT", "/seasons", {"season_numbers": [1, 2, 3], "monitor_new_seasons": False}),
+    ("PUT", "/library-folder", {"root_folder_path": "/anime"}),
+    ("POST", "/releases/download", {"release_id": "cand-1", "existing_releases": "keep"}),
+    ("POST", "/releases/manual", {"magnet_link": magnet("new"), "existing_releases": "keep"}),
+    ("POST", "/releases/refresh", None),
+    ("DELETE", "", None),
+]
+request_routes = pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    REQUEST_ROUTES,
+    ids=[f"{m} {s or '/'}" for m, s, _ in REQUEST_ROUTES],
+)
+
+
+@request_routes
+@pytest.mark.parametrize("request_id", ["req-bob", "req-nobody", "req-missing"])
+@pytest.mark.asyncio
+async def test_a_request_of_somebody_else_does_not_exist(
+    world: World, method: str, suffix: str, body: dict[str, Any] | None, request_id: str
+) -> None:
+    # Found, so that the only thing left in the way of a grab is whose request it is.
+    await world.call("alice", "GET", "/releases/search?q=example")
+    before = await world.state()
+
+    response = await world.call("alice", method, f"/requests/{request_id}{suffix}", body)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "request_not_found"
+    assert await world.state() == before
+
+
+@request_routes
+@pytest.mark.parametrize(
+    ("user", "request_id"),
+    [
+        ("alice", "req-alice"),
+        ("viewer", "req-bob"),
+        ("viewer", "req-nobody"),
+        ("admin", "req-bob"),
+        ("service", "req-nobody"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_request_within_reach_works(
+    world: World,
+    method: str,
+    suffix: str,
+    body: dict[str, Any] | None,
+    user: str,
+    request_id: str,
+) -> None:
+    await world.call(user, "GET", "/releases/search?q=example")
+
+    response = await world.call(user, method, f"/requests/{request_id}{suffix}", body)
+
+    assert response.status_code < 300, response.text
+
+
+@pytest.mark.parametrize("suffix", ["download", "manual"])
+@pytest.mark.parametrize("user", ["viewer", "admin", "service"])
+@pytest.mark.asyncio
+async def test_nothing_is_downloaded_for_a_request_that_does_not_exist(
+    world: World, user: str, suffix: str
+) -> None:
+    """Asked before the torrent client is, where the torrent would stay behind."""
+
+    await world.call(user, "GET", "/releases/search?q=example")
+    body = {"release_id": "cand-1"} if suffix == "download" else {"magnet_link": magnet("new")}
+    before = await world.state()
+
+    response = await world.call(user, "POST", f"/requests/req-missing/releases/{suffix}", body)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "request_not_found"
+    assert await world.state() == before
+
+
+# --- Every route naming a release -------------------------------------------
+
+
+def _mapping(release_id: str, request_id: str | None) -> dict[str, Any]:
+    mapping = request_id and {
+        "mapping_type": "series",
+        "request_id": request_id,
+        "season": 1,
+        "episode": 1,
+    }
+    return {"files": [{"file_id": f"{release_id}-file", "request_mapping": mapping}]}
+
+
+RELEASE_READS = [("GET", ""), ("GET", "/files/mapping/suggestions")]
+RELEASE_CHANGES = [
+    ("PUT", "/files/mapping"),
+    ("POST", "/pause"),
+    ("POST", "/resume"),
+    ("DELETE", ""),
+]
+
+
+async def call_release(
+    world: World, user: str, method: str, suffix: str, release_id: str
+) -> Response:
+    body = _mapping(release_id, None) if method == "PUT" else None
+    return await world.call(user, method, f"/releases/{encoded(release_id)}{suffix}", body)
+
+
+@pytest.mark.parametrize(("method", "suffix"), RELEASE_READS + RELEASE_CHANGES)
+@pytest.mark.parametrize("release_id", ["rel-bob", "rel-nobody", "rel-missing"])
+@pytest.mark.asyncio
+async def test_a_release_of_somebody_elses_request_does_not_exist(
+    world: World, method: str, suffix: str, release_id: str
+) -> None:
+    before = await world.state()
+
+    response = await call_release(world, "alice", method, suffix, release_id)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "release_not_found"
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize(("method", "suffix"), RELEASE_CHANGES)
+@pytest.mark.asyncio
+async def test_a_release_shared_with_another_user_is_not_one_users_to_change(
+    world: World, method: str, suffix: str
+) -> None:
+    before = await world.state()
+
+    response = await call_release(world, "alice", method, suffix, "rel-shared")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "release_shared"
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize(("method", "suffix"), RELEASE_READS)
+@pytest.mark.asyncio
+async def test_a_release_shared_with_another_user_can_be_seen(
+    world: World, method: str, suffix: str
+) -> None:
+    response = await call_release(world, "alice", method, suffix, "rel-shared")
+
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(("method", "suffix"), RELEASE_READS + RELEASE_CHANGES)
+@pytest.mark.parametrize(
+    ("user", "release_id"),
+    [
+        ("alice", "rel-alice"),
+        # A pack stays its owner's once mapping has linked it to seasons no one asked for.
+        ("alice", "rel-pack"),
+        ("viewer", "rel-bob"),
+        ("viewer", "rel-nobody"),
+        ("viewer", "rel-shared"),
+        ("admin", "rel-shared"),
+        ("service", "rel-nobody"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_release_within_reach_works(
+    world: World, method: str, suffix: str, user: str, release_id: str
+) -> None:
+    response = await call_release(world, user, method, suffix, release_id)
+
+    assert response.status_code < 300, response.text
+
+
+def _guards(dependant: Dependant) -> set[Any]:
+    found = {dependant.call}
+    for dependency in dependant.dependencies:
+        found |= _guards(dependency)
+    return found
+
+
+def test_no_route_naming_a_request_or_a_release_goes_unguarded() -> None:
+    changes = {require_request_change, require_release_change}
+    reads = changes | {require_visible_request, require_visible_release}
+    checked = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if not ("{requestId" in route.path or "{releaseId" in route.path):
+            continue
+        wanted = reads if route.methods == {"GET"} else changes
+        assert _guards(route.dependant) & wanted, f"{route.methods} {route.path} has no guard"
+        checked.append(route.path)
+
+    assert len(checked) == len(REQUEST_ROUTES) + len(RELEASE_READS) + len(RELEASE_CHANGES)
+
+
+# --- The release routes that name a request some other way ------------------
+
+
+@pytest.mark.asyncio
+async def test_listing_releases_shows_only_those_of_the_callers_requests(world: World) -> None:
+    async def listed(user: str, query: str = "") -> tuple[set[str], int]:
+        body = (await world.call(user, "GET", f"/releases{query}")).json()
+        return {release["id"] for release in body["releases"]}, body["total"]
+
+    assert await listed("alice") == ({"rel-alice", "rel-shared", "rel-pack"}, 3)
+    assert await listed("alice", "?request_id=req-bob") == (set(), 0)
+    assert await listed("alice", "?request_id=req-nobody") == (set(), 0)
+    assert await listed("alice", "?request_id=req-alice") == (
+        {"rel-alice", "rel-shared", "rel-pack"},
+        3,
+    )
+    for user in ("viewer", "admin"):
+        assert await listed(user) == (set(RELEASES), 5)
+        assert await listed(user, "?request_id=req-bob") == ({"rel-bob", "rel-shared"}, 2)
+
+
+@pytest.mark.parametrize("target", ["req-bob", "req-nobody"])
+@pytest.mark.asyncio
+async def test_files_are_not_mapped_to_a_request_out_of_reach(world: World, target: str) -> None:
+    before = await world.state()
+
+    response = await world.call(
+        "alice",
+        "PUT",
+        f"/releases/{encoded('rel-alice')}/files/mapping",
+        _mapping("rel-alice", target),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "request_not_found"
+    assert await world.state() == before
+
+
+@pytest.mark.asyncio
+async def test_mapping_a_pack_again_keeps_the_requests_it_already_serves(world: World) -> None:
+    response = await world.call(
+        "alice",
+        "PUT",
+        f"/releases/{encoded('rel-pack')}/files/mapping",
+        _mapping("rel-pack", "req-nobody"),
+    )
+
+    assert response.status_code < 300, response.text
+
+
+@pytest.mark.asyncio
+async def test_files_are_not_offered_to_a_request_out_of_reach(world: World) -> None:
+    """A pack's files go to every season's request, whoever it belongs to."""
+
+    await add_release(world.container, "rel-seasons", ["req-alice"], seasons=(1, 2, 3))
+
+    async def offered(user: str) -> set[str]:
+        response = await call_release(
+            world, user, "GET", "/files/mapping/suggestions", "rel-seasons"
+        )
+        return {file["request_mapping"]["request_id"] for file in response.json()["files"]}
+
+    assert await offered("admin") == set(REQUESTS)
+    assert await offered("alice") == {"req-alice"}
+
+
+@pytest.mark.parametrize("request_ids", [["req-bob"], ["req-alice", "req-nobody"], ["req-gone"]])
+@pytest.mark.asyncio
+async def test_a_release_is_not_registered_for_a_request_out_of_reach(
+    world: World, request_ids: list[str]
+) -> None:
+    before = await world.state()
+
+    response = await world.call(
+        "alice", "POST", "/releases", {"magnet_link": magnet("new"), "request_ids": request_ids}
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "request_not_found"
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize("request_id", ["req-bob", "req-nobody"])
+@pytest.mark.asyncio
+async def test_a_search_is_not_run_for_a_request_out_of_reach(
+    world: World, request_id: str
+) -> None:
+    response = await world.call("alice", "GET", f"/releases/search?q=x&request_id={request_id}")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "request_not_found"
+
+
+# --- A torrent is one thing, however many releases name it ------------------
+
+
+@pytest.mark.parametrize("taken", ["rel-bob", "rel-shared", "rel-nobody"])
+@pytest.mark.parametrize("route", ["register", "manual", "download"])
+@pytest.mark.asyncio
+async def test_the_torrent_of_somebody_elses_release_is_not_taken_over(
+    world: World, route: str, taken: str
+) -> None:
+    """Deleting the second release would delete the files behind the first."""
+
+    if route == "register":
+        path, body = "/releases", {"magnet_link": magnet(taken), "request_ids": ["req-alice"]}
+    elif route == "manual":
+        path = "/requests/req-alice/releases/manual"
+        body = {"magnet_link": magnet(taken), "existing_releases": "keep"}
+    else:
+        # The tracker hands the same torrent out under an id of its own.
+        world.container.services.found_releases.remember(
+            "alice",
+            "req-alice",
+            [make_candidate("cand-1", "req-alice", of=taken)],
+        )
+        path = "/requests/req-alice/releases/download"
+        body = {"release_id": "cand-1", "existing_releases": "keep"}
+    before = await world.state()
+
+    response = await world.call("alice", "POST", path, body)
+
+    assert response.status_code == 409, response.text
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize("user", ["alice", "admin"])
+@pytest.mark.asyncio
+async def test_a_torrent_of_the_callers_own_can_be_downloaded_again(
+    world: World, user: str
+) -> None:
+    world.container.services.found_releases.remember(
+        user,
+        "req-alice",
+        [make_candidate("cand-1", "req-alice", of="rel-alice")],
+    )
+
+    response = await world.call(
+        user,
+        "POST",
+        "/requests/req-alice/releases/download",
+        {"release_id": "cand-1", "existing_releases": "keep"},
+    )
+
+    assert response.status_code < 300, response.text
+
+
+@pytest.mark.parametrize("link_hash", ["all", "ALL", f"{'a' * 40}|{'b' * 40}", "a%7Cb"])
+@pytest.mark.parametrize("user", ["alice", "admin"])
+@pytest.mark.asyncio
+async def test_a_hash_qbittorrent_reads_as_every_torrent_is_refused(
+    world: World, user: str, link_hash: str
+) -> None:
+    before = await world.state()
+
+    response = await world.call(
+        user,
+        "POST",
+        "/releases",
+        {"magnet_link": f"magnet:?xt=urn:btih:{link_hash}", "request_ids": ["req-alice"]},
+    )
+
+    assert response.status_code == 400
+    assert await world.state() == before
+
+
+# --- What a search turned up belongs to whoever ran it ----------------------
+
+
+@pytest.mark.asyncio
+async def test_each_callers_grab_goes_to_the_request_they_searched_for(world: World) -> None:
+    await world.call("alice", "GET", "/releases/search?q=example&request_id=req-alice")
+    # The same search, and so the same release ids, for somebody else's request.
+    world.search.found = ["cand-1", "cand-2"]
+    await world.call("bob", "GET", "/releases/search?q=example&request_id=req-bob")
+
+    for user, release_id in (("alice", "cand-1"), ("bob", "cand-2")):
+        response = await world.call(
+            user,
+            "POST",
+            f"/requests/req-{user}/releases/download",
+            {"release_id": release_id, "existing_releases": "keep"},
+        )
+        assert response.status_code < 300, response.text
+
+    assert await world.release_requests("cand-1") == ["req-alice"]
+    assert await world.release_requests("cand-2") == ["req-bob"]
+    assert [call for call in world.calls if call[0] == "queue"] == [
+        ("queue", "req-alice", "cand-1"),
+        ("queue", "req-bob", "cand-2"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_release_only_somebody_else_found_is_not_there_to_grab(world: World) -> None:
+    await world.call("bob", "GET", "/releases/search?q=example&request_id=req-bob")
+    before = await world.state()
+
+    response = await world.call(
+        "alice",
+        "POST",
+        "/requests/req-alice/releases/download",
+        {"release_id": "cand-1", "existing_releases": "keep"},
+    )
+    torrent = await world.call("alice", "GET", "/releases/search/torrent?release_id=cand-1")
+
+    for refused in (response, torrent):
+        assert refused.status_code == 404
+        assert refused.json()["code"] == "release_not_found"
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize("user", ["viewer", "admin"])
+@pytest.mark.asyncio
+async def test_a_release_found_for_one_request_is_not_grabbed_into_another(
+    world: World, user: str
+) -> None:
+    await world.call(user, "GET", "/releases/search?q=example&request_id=req-alice")
+    before = await world.state()
+
+    response = await world.call(
+        user,
+        "POST",
+        "/requests/req-bob/releases/download",
+        {"release_id": "cand-1", "existing_releases": "keep"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "release_found_for_another_request"
+    assert await world.state() == before
+
+
+@pytest.mark.asyncio
+async def test_two_requests_of_one_user_are_searched_for_side_by_side(world: World) -> None:
+    for request_id in ("req-alice", "req-bob"):
+        await world.call("admin", "GET", f"/releases/search?q=example&request_id={request_id}")
+
+    response = await world.call(
+        "admin",
+        "POST",
+        "/requests/req-alice/releases/download",
+        {"release_id": "cand-1", "existing_releases": "keep"},
+    )
+
+    assert response.status_code < 300, response.text
+    assert await world.release_requests("cand-1") == ["req-alice"]
+
+
+@pytest.mark.asyncio
+async def test_a_search_for_no_request_can_be_grabbed_into_any_of_the_callers(
+    world: World,
+) -> None:
+    await world.call("alice", "GET", "/releases/search?q=example")
+
+    response = await world.call(
+        "alice",
+        "POST",
+        "/requests/req-alice/releases/download",
+        {"release_id": "cand-1", "existing_releases": "keep"},
+    )
+
+    assert response.status_code < 300, response.text
+    assert await world.release_requests("cand-1") == ["req-alice"]
+
+
+# --- Seasons and the titles of others ---------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_dropping_a_season_somebody_else_asked_for_is_refused_whole(world: World) -> None:
+    before = await world.state()
+
+    response = await world.call(
+        "alice",
+        "PUT",
+        "/requests/req-alice/seasons",
+        {"season_numbers": [1], "monitor_new_seasons": False},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "seasons_requested_by_others"
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize("user", ["viewer", "admin"])
+@pytest.mark.asyncio
+async def test_dropping_any_season_is_open_to_whoever_reaches_every_request(
+    world: World, user: str
+) -> None:
+    response = await world.call(
+        user,
+        "PUT",
+        "/requests/req-alice/seasons",
+        {"season_numbers": [1], "monitor_new_seasons": False},
+    )
+
+    assert response.status_code == 200, response.text
+    assert await world.request_ids() == {"req-alice"}
+
+
+@pytest.mark.asyncio
+async def test_seasons_requested_by_others_are_shown_without_saying_whose(world: World) -> None:
+    for path in ("/requests/req-alice/seasons", "/discover/series/555/seasons"):
+        seasons = (await world.call("alice", "GET", path)).json()["seasons"]
+        assert [(season["requested"], season.get("request_id")) for season in seasons] == [
+            (True, "req-alice"),
+            (True, None),
+            (True, None),
+        ]
+
+        seasons = (await world.call("admin", "GET", path)).json()["seasons"]
+        assert [season["request_id"] for season in seasons] == list(REQUESTS)
+
+
+@pytest.mark.asyncio
+async def test_adding_a_title_somebody_else_asked_for_leaves_their_request_alone(
+    world: World,
+) -> None:
+    for request_id in ("req-alice", "req-bob"):
+        await world.set_status(request_id, MediaRequestStatus.COMPLETED)
+
+    response = await world.call(
+        "alice",
+        "POST",
+        "/discover/requests",
+        {
+            "type": "series",
+            "provider_id": 555,
+            "root_folder_path": "/tv",
+            "season_numbers": [1, 2],
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert [request["id"] for request in response.json()["requests"]] == ["req-alice"]
+    records = world.container.repositories.media_requests
+    mine, theirs = await records.get_request("req-alice"), await records.get_request("req-bob")
+    assert mine is not None and mine.status is not MediaRequestStatus.COMPLETED
+    assert theirs is not None and theirs.status is MediaRequestStatus.COMPLETED
+    assert await world.owner("req-bob") == "bob"
+
+
+@pytest.mark.parametrize(("user", "owner"), [("alice", "alice"), ("service", None)])
+@pytest.mark.asyncio
+async def test_a_request_created_outright_belongs_to_its_creator(
+    world: World, user: str, owner: str | None
+) -> None:
+    response = await world.call(
+        user,
+        "POST",
+        "/requests",
+        {"type": "movie", "title": "A Movie", "year": 2020, "runtime": 90, "imdb_id": "tt1"},
+    )
+
+    assert response.status_code == 201, response.text
+    assert await world.owner(response.json()["id"]) == owner
+
+
+# --- What "view all requests" lets a user do --------------------------------
+
+
+@pytest.mark.asyncio
+async def test_narrowing_view_all_requests_to_reading_takes_one_place(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Holds the promise :meth:`RequestScope.for_changes` makes."""
+
+    monkeypatch.setattr(RequestScope, "for_changes", lambda user: RequestScope.owned_by(user.id))
+    await world.call("viewer", "GET", "/releases/search?q=example")
+    before = await world.state()
+
+    for method, suffix, body in REQUEST_ROUTES:
+        response = await world.call("viewer", method, f"/requests/req-bob{suffix}", body)
+        assert response.status_code == (200 if method == "GET" else 404), (method, suffix)
+    for method, suffix in RELEASE_READS + RELEASE_CHANGES:
+        response = await call_release(world, "viewer", method, suffix, "rel-bob")
+        assert response.status_code == (200 if method == "GET" else 404), (method, suffix)
+    registered = await world.call(
+        "viewer", "POST", "/releases", {"magnet_link": magnet("new"), "request_ids": ["req-bob"]}
+    )
+    assert registered.status_code == 404
+
+    assert await world.state() == before
