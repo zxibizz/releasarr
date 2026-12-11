@@ -131,8 +131,14 @@ async def add_request(
         season_numbers=list(payload.season_numbers or []),
         monitor_new_seasons=payload.monitor_new_seasons,
     )
-    requests = await add_request_use_case.execute(command)
-    return AddRequestResponse(requests=[_dto_to_schema(dto) for dto in requests])
+    result = await add_request_use_case.execute(command)
+    return AddRequestResponse(
+        requests=[_dto_to_schema(dto) for dto in result.requests],
+        skipped=[
+            SkippedMedia(season_number=skip.season_number, reason=skip.reason)
+            for skip in result.skipped
+        ],
+    )
 ```
 
 `responses=` is built with `error_responses({404: "…", 502: "…"})` from `src/api/responses.py`

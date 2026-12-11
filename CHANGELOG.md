@@ -38,11 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A request created through `POST /requests` belongs to whoever created it**, not to nobody.
-- **Asking for a title whose request has no owner makes it yours.** Such requests come from
-  Sonarr and Radarr, and only an admin or somebody with "view all requests" sees them.
-- **Asking for a title somebody else has requested says so.** `POST /discover/requests` answers
-  with `requested_by_others` and `seasons_requested_by_others`, and the UI shows it instead of
-  "Monitoring updated".
+- **Asking for a title that has a request, somebody else's or nobody's, changes nothing.** It
+  reopened that request and turned on monitoring in Sonarr or Radarr. It now says that the title
+  is in the library already, or requested already: `POST /discover/requests` answers with
+  `skipped`, and the UI shows it instead of "Monitoring updated". An admin, or somebody with
+  "view all requests", still reopens any request.
 - **A magnet link needs a whole info hash**: 40 hex digits, or 32 characters of base32.
 
 ### Fixed

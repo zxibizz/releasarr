@@ -350,10 +350,12 @@ as well. Three rules keep one row from costing another its files:
 - **Deleting** or replacing one, whoever does it, leaves the torrent in qBittorrent until no row
   has its hash (`delete_torrent_if_unused`).
 
-Asking for a title again (`apply_repeat_request`) reopens its completed request. A restricted
-caller also becomes the owner of one nobody owns, which they could not see otherwise - and may
-then do with it, and with the releases only it has, all an owner may. Another user's request is
-left alone, and the response says so in `requested_by_others` without naming it.
+Asking for a title again (`requests/repeat_request.py`) reopens its completed request, where the
+caller may change it. Where not - it is another user's, or nobody's - nothing is written, in
+Sonarr and Radarr included: the response's `skipped` says that the title is in the library or
+requested already, and not whose request it is. A request nobody owns does not become the
+caller's, who could then delete its releases along with their files. `REOPEN_COMPLETED` in that
+module turns reopening off for everybody.
 
 What a search turned up belongs to the user who searched and the request they searched for
 (`FoundReleases`, in memory, up to 5000 results per user until a restart or a settings change). A
