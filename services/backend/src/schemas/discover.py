@@ -93,9 +93,17 @@ class AddRequestPayload(APIModel):
 
 
 class AddRequestResponse(APIModel):
-    """The requests created for the added media, one per season for a series."""
+    """The requests for the added media, one per season for a series.
+
+    A movie or season another user asked for first has a request the caller cannot
+    see. It is left out of ``requests``, and said here instead, so that an answer
+    without it does not read as one that worked.
+    """
 
     requests: list[MediaRequest]
+    requested_by_others: bool = False
+    # Which seasons, for a series.
+    seasons_requested_by_others: list[int] = Field(default_factory=list)
 
 
 class UpdateSeasonsPayload(APIModel):

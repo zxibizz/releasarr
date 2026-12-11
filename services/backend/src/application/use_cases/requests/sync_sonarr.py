@@ -19,13 +19,13 @@ from src.application.interfaces.sonarr import SeriesDetails, SonarrService
 from src.application.interfaces.tvdb import TvdbSeriesMetadata, TvdbService
 from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
+from src.application.use_cases.requests.repeat_request import apply_repeat_request
 from src.application.use_cases.requests.state import ArrCompletion, season_completion
 from src.application.utility.localization import (
     LocalizationPicker,
     merge_default_localization,
 )
 from src.application.utility.metadata_cache import SupportsWarning, get_cached_metadata
-from src.application.utility.sentinels import UNSET, _Unset
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaRequestStatus, MediaType
 
@@ -163,9 +163,9 @@ class SyncSonarrMediaRequestsUseCase:
 
         Serves the add-request flow, where the seasons to cover are known and the
         request has to exist by the time the call returns. Completing and pruning
-        belong to the full sweep alone. ``scope`` is what the caller may change:
-        asking for a season again reopens its completed request only if it is
-        one of those.
+        belong to the full sweep alone. ``scope`` is what the caller may change,
+        which is what asking for a season again does to its request; see
+        :func:`apply_repeat_request`.
         """
 
         self._metadata_cache.clear()
@@ -174,7 +174,7 @@ class SyncSonarrMediaRequestsUseCase:
         request_ids: list[str] = []
         for season_number in sorted(set(season_numbers)):
             await self._sync_season(
-                details, season_number, owner_user_id=owner_user_id, reopen_within=scope
+                details, season_number, owner_user_id=owner_user_id, asked_by=scope
             )
             record = await self._repository.find_by_sonarr(
                 sonarr_series_id=series_id,
@@ -191,7 +191,7 @@ class SyncSonarrMediaRequestsUseCase:
         *,
         owner_user_id: str | None = None,
         verdicts: dict[str, ArrCompletion] | None = None,
-        reopen_within: RequestScope | None = None,
+        asked_by: RequestScope | None = None,
     ) -> str:
         """Create or update a Sonarr-backed request for a specific season."""
 
@@ -269,24 +269,12 @@ class SyncSonarrMediaRequestsUseCase:
         if verdicts is not None:
             verdicts[existing.id] = verdict
 
-        # Re-requesting a completed season by hand is user intent, which the
-        # recompute has no signal for, so it is written directly. The next full
-        # sync's verdict settles it again if nothing was grabbed meanwhile.
-        status: MediaRequestStatus | _Unset = UNSET
-        if (
-            reopen_within is not None
-            and reopen_within.permits(existing.owner_user_id)
-            and existing.status is MediaRequestStatus.COMPLETED
-        ):
-            status = MediaRequestStatus.PENDING
-
         update = UpdateMediaRequestData(
             title=title,
             year=year,
             overview=overview,
             poster_url=poster_url,
             genres=genres,
-            status=status,
             imdb_id=imdb_id,
             season_number=season_number,
             total_episodes=total_episodes,
@@ -297,6 +285,8 @@ class SyncSonarrMediaRequestsUseCase:
             sonarr_series_id=details.id,
             localizations=localizations,
         )
+        if asked_by is not None:
+            apply_repeat_request(update, existing, asked_by)
         await self._repository.update_request(existing.id, update)
         self._logger.debug(
             "Updated media request for Sonarr season",

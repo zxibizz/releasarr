@@ -195,8 +195,13 @@ async def add_request(
     # A title requested before answers with the request it already has, which
     # can be one the caller cannot see.
     visible = await access.visible_requests(principal.scope, [dto.id for dto in requests])
+    hidden = [dto for dto in requests if dto.id not in visible]
     return AddRequestResponse(
-        requests=[_dto_to_schema(dto) for dto in requests if dto.id in visible]
+        requests=[_dto_to_schema(dto) for dto in requests if dto.id in visible],
+        requested_by_others=bool(hidden),
+        seasons_requested_by_others=[
+            dto.season_number for dto in hidden if isinstance(dto, SeriesRequestDTO)
+        ],
     )
 
 
