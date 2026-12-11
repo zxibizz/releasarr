@@ -23,19 +23,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request is refused (`release_found_for_another_request`).
 - **A magnet can no longer name every torrent.** A release registered with the info hash `all`
   would, when deleted, have deleted every torrent in qBittorrent along with its files. Nor can a
-  torrent that belongs to somebody else's release be registered again and deleted through it.
+  torrent that belongs to somebody else's release be registered again (`torrent_taken`), or
+  another line be slipped into the link to add a second one.
+- **Deleting a release no longer takes the files of another.** Two releases can be the same
+  torrent, found on two indexers, and deleting or replacing one deleted the torrent behind both.
+  It now stays until the last of them goes. Where the other one is somebody else's, only an admin
+  or somebody with "view all requests" may pause, remap or delete either.
 - **A stranger cannot keep an account locked one attempt at a time.** The failed logins before a
   lockout kept counting after it, so a single wrong password started the next one. They now
   expire with the lockout.
+- **Wrong passwords tried at the same time all count.** Only one or two of a batch did, so a
+  batch of guesses got past the lockout.
 
 ### Changed
 
 - **A request created through `POST /requests` belongs to whoever created it**, not to nobody.
+- **Asking for a title whose request has no owner makes it yours.** Such requests come from
+  Sonarr and Radarr, and only an admin or somebody with "view all requests" sees them.
+- **Asking for a title somebody else has requested says so.** `POST /discover/requests` answers
+  with `requested_by_others` and `seasons_requested_by_others`, and the UI shows it instead of
+  "Monitoring updated".
+- **A magnet link needs a whole info hash**: 40 hex digits, or 32 characters of base32.
 
 ### Fixed
 
 - **A grab for a request that does not exist no longer reaches qBittorrent**, where the torrent
   stayed behind. It answers 404 `request_not_found`; it was a 409 `release_download_conflict`.
+- **Replacing a season of a pack leaves the rest of it editable.** The files mapped to that season
+  are now ignored in the pack. They kept a mapping its owner could no longer save.
+- **Moving a request to a season that already has one answers 409** `season_number_taken`
+  instead of a server error.
 
 ## [0.15.0] - 2026-12-01
 

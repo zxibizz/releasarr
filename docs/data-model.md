@@ -200,6 +200,8 @@ Mapping: `mapping_type` (`movie` | `series` | NULL), `mapped_request_id` (FK, `S
 `ignored` (bool, default false) records that a human ruled the file out. An ignored file has no
 mapping, and the matcher skips it entirely. The flag is what tells it apart from a file nobody
 has mapped yet, which automapping would otherwise fill in on the next pass.
+Replacing the releases of one request sets it on the files a shared release had for that request,
+so that automapping does not link the two again.
 
 Last import: `imported_target_id` (Sonarr episode id or Radarr movie id), `imported_arr_file_id`
 (the episode or movie file the arr created), `imported_size_bytes` (the download's size at the
@@ -286,6 +288,9 @@ Failures count within a window as long as the lockout, starting at the first of 
 it a single wrong password after a lockout would start another, and a stranger could keep an
 account closed at the price of one request per lockout. A login clears all three. While the
 lockout lasts, every attempt is refused, the right password included, and none of them extends it.
+A failure is counted by a single `UPDATE` that also sets the lockout, and a login is recorded by
+one that requires there to be none: attempts made at the same time would otherwise read the same
+count, and get an answer each.
 
 ### `refresh_tokens`
 
@@ -335,13 +340,39 @@ A release has no owner; it goes by the requests it is linked to:
   anyway. Requests without an owner do not stand in the way: automapping links a season pack to
   every season's request, and the user who grabbed it has to be able to delete it.
 
-A torrent can back several release rows, so adding one whose info hash belongs to a release the
-caller may not change is refused: deleting the second row would delete the files behind the first.
+A torrent can back several release rows: the same one found on two indexers, or supplied by hand
+as well. Three rules keep one row from costing another its files:
+
+- **Adding** one whose info hash belongs to a release the caller may not change is refused
+  (409 `torrent_taken`).
+- **Changing** one is a 403 `release_shared` while any row with the hash serves another user's
+  request. An unrestricted caller can add such a row, so the first rule does not rule it out.
+- **Deleting** or replacing one, whoever does it, leaves the torrent in qBittorrent until no row
+  has its hash (`delete_torrent_if_unused`).
+
+Asking for a title again (`apply_repeat_request`) reopens its completed request. A restricted
+caller also becomes the owner of one nobody owns, which they could not see otherwise - and may
+then do with it, and with the releases only it has, all an owner may. Another user's request is
+left alone, and the response says so in `requested_by_others` without naming it.
 
 What a search turned up belongs to the user who searched and the request they searched for
 (`FoundReleases`, in memory, up to 5000 results per user until a restart or a settings change). A
 grab resolves its `release_id` there and nowhere else, so it can only be one the caller was shown,
 and always goes to the request in the path.
+
+### Known limitations
+
+- **A release outlives its request, and its owner's reach.** Deleting a request only unlinks its
+  releases. With no request left, or only ownerless ones, they 404 for the user who grabbed them,
+  who cannot grab the torrent again either (`torrent_taken`). An admin has to delete the release.
+- **A grab tells an existing release id from an unknown one.** `POST …/releases/download` answers
+  409 for the id of any release and 404 for one that is not in the caller's search results, so
+  somebody guessing ids can tell that a release exists. They learn nothing else about it.
+- **A shared release names the requests it serves.** `request_ids` and the titles in its file
+  mappings include those of other users; opening one of them is a 404.
+- **The route test goes by names.** It finds routes by `requestId` and `releaseId` in the path,
+  and by fields ending in `request_id(s)` or `release_id(s)` elsewhere. The second kind it only
+  lists, so that a new one has to be looked at; that the handler checks it takes a test of its own.
 
 ## Enums
 

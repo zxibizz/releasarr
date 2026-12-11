@@ -97,7 +97,8 @@ The rules themselves are in one class, `RequestAccess`
 request arrives some other way: `request_id` of a search, `request_ids` of a registered release,
 the targets of a file mapping. The guards skip the extra fetch for an unrestricted caller, who
 makes one repository call, not two. `tests/api/test_request_ownership.py` fails on a route with
-`{requestId}` or `{releaseId}` in its path and no guard.
+`{requestId}` or `{releaseId}` in its path and no guard, and on a new field or query parameter
+naming a request or a release until it is added to the list of those the handlers check.
 
 The two kinds of guard go by two scopes, `principal.scope` and `principal.change_scope`
 (`RequestScope.for_changes`). They are the same today: `view_all_requests` lets a user change
