@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import (
 
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
+    DuplicateMediaRequestError,
     MediaLocalization,
     UpdateMediaRequestData,
 )
@@ -404,3 +406,47 @@ async def test_list_requests_sorts_by_title(
     # Both backends order by bytes: capitals before lowercase.
     assert [record.title for record in ascending] == ["Beta", "Gamma", "alpha"]
     assert [record.title for record in descending] == ["alpha", "Gamma", "Beta"]
+
+
+@pytest.mark.parametrize("media_type", [MediaType.SERIES, MediaType.MOVIE])
+@pytest.mark.asyncio
+async def test_a_second_request_for_the_same_thing_is_told_from_other_failures(
+    repository: SqlAlchemyMediaRequestRepository, media_type: MediaType
+) -> None:
+    is_series = media_type is MediaType.SERIES
+
+    def request(request_id: str, number: int) -> CreateMediaRequestData:
+        return CreateMediaRequestData(
+            id=request_id,
+            media_type=media_type,
+            title="Example",
+            year=2020,
+            overview=None,
+            poster_url=None,
+            genres=[],
+            runtime_minutes=None,
+            imdb_id=None,
+            season_number=number if is_series else None,
+            total_episodes=None,
+            series_title=None,
+            series_year=None,
+            status=MediaRequestStatus.SEARCHING,
+            sonarr_series_id=12 if is_series else None,
+            radarr_movie_id=None if is_series else number,
+        )
+
+    await repository.create_request(request("first", 1))
+    await repository.create_request(request("second", 2))
+
+    with pytest.raises(DuplicateMediaRequestError, match="Example"):
+        await repository.create_request(request("third", 1))
+    moved = (
+        UpdateMediaRequestData(season_number=1)
+        if is_series
+        else UpdateMediaRequestData(radarr_movie_id=1)
+    )
+    with pytest.raises(DuplicateMediaRequestError, match="Example"):
+        await repository.update_request("second", moved)
+    # The id of a row there already.
+    with pytest.raises(IntegrityError):
+        await repository.create_request(request("first", 3))

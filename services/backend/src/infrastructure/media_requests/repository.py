@@ -6,9 +6,12 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 from sqlalchemy import ColumnElement, Select, exists, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
+    DuplicateMediaRequestError,
     MediaLocalization,
     MediaRequestRecord,
     MediaRequestRepository,
@@ -39,6 +42,16 @@ def _escape_like(term: str) -> str:
     """Make a search term literal inside a LIKE pattern."""
 
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+# How PostgreSQL and SQLite name the constraints a second request for the same
+# season or movie breaks.
+_UNIQUE_KEYS = (
+    "uq_media_requests_sonarr_series_season",
+    "uq_media_requests_radarr_movie",
+    "UNIQUE constraint failed: media_requests.sonarr_series_id",
+    "UNIQUE constraint failed: media_requests.radarr_movie_id",
+)
 
 
 @dataclass(slots=True)
@@ -119,9 +132,27 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
                 newest_release_published_at=data.newest_release_published_at,
             )
             session.add(request)
-            await session.flush()
+            await self._flush_unique(session, request)
             await session.refresh(request)
             return self._to_record(request)
+
+    @staticmethod
+    async def _flush_unique(session: AsyncSession, request: models.MediaRequest) -> None:
+        """Flush, telling a season or movie that has a request already from other failures.
+
+        Every caller looks for one first, so this is two of them at once.
+        """
+
+        # Read now: a failed flush leaves nothing of the row to read.
+        title = request.title
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            if not any(name in str(exc.orig) for name in _UNIQUE_KEYS):
+                raise
+            raise DuplicateMediaRequestError(
+                f"'{title}' has been requested at the same time"
+            ) from exc
 
     async def get_request(self, request_id: str) -> MediaRequestRecord | None:
         async with self.db.session() as session:
@@ -151,7 +182,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             if data.localizations is not UNSET:
                 request.localizations = self._serialize_localizations(data.localizations)
 
-            await session.flush()
+            await self._flush_unique(session, request)
             await session.refresh(request)
             return self._to_record(request)
 

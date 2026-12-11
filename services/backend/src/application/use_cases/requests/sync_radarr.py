@@ -11,6 +11,7 @@ from loguru._logger import Logger
 
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
+    DuplicateMediaRequestError,
     MediaLocalization,
     MediaRequestRepository,
     UpdateMediaRequestData,
@@ -193,15 +194,22 @@ class SyncRadarrMediaRequestsUseCase:
                 localizations=localizations,
                 owner_user_id=owner_user_id,
             )
-            await self._repository.create_request(data)
-            self._logger.debug(
-                "Created media request for Radarr movie",
-                radarr_movie_id=details.id,
-                request_title=title,
-            )
-            if verdicts is not None:
-                verdicts[data.id] = verdict
-            return "created"
+            try:
+                await self._repository.create_request(data)
+            except DuplicateMediaRequestError:
+                # Requested by somebody else since it was looked for above.
+                existing = await self._repository.find_by_radarr(radarr_movie_id=details.id)
+                if existing is None:
+                    raise
+            else:
+                self._logger.debug(
+                    "Created media request for Radarr movie",
+                    radarr_movie_id=details.id,
+                    request_title=title,
+                )
+                if verdicts is not None:
+                    verdicts[data.id] = verdict
+                return "created"
 
         # What the verdict implies for the status is the recompute's call, not
         # this refresh's.

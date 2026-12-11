@@ -10,6 +10,10 @@ from src.application.utility.sentinels import UNSET, _Unset
 from src.domain.enums import MediaRequestStatus, MediaType, RequestSort
 
 
+class DuplicateMediaRequestError(RuntimeError):
+    """Raised when the season or movie got a request while this one was being stored."""
+
+
 @dataclass(slots=True)
 class MediaLocalization:
     """Localized title/overview pair for a specific language."""
@@ -168,6 +172,7 @@ class MediaRequestRepository(Protocol):
 
 __all__ = [
     "CreateMediaRequestData",
+    "DuplicateMediaRequestError",
     "MediaLocalization",
     "MediaRequestRecord",
     "MediaRequestRepository",

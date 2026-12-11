@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.application.interfaces.indexers import IndexerNotFoundError
+from src.application.interfaces.media_requests import DuplicateMediaRequestError
 from src.application.interfaces.releases import ReleaseSearchUnavailableError, TorrentFetchError
 from src.application.use_cases.auth.exceptions import (
     AccountLockedError,
@@ -82,6 +83,8 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
     MediaRequestNotFoundError: (status.HTTP_404_NOT_FOUND, "request_not_found"),
     SeasonNumberTakenError: (status.HTTP_409_CONFLICT, "season_number_taken"),
     EmptyUpdatePayloadError: (status.HTTP_400_BAD_REQUEST, "empty_update"),
+    # A season requested at the same moment, of the two that could not both be.
+    DuplicateMediaRequestError: (status.HTTP_409_CONFLICT, "season_number_taken"),
     ReleaseNotFoundError: (status.HTTP_404_NOT_FOUND, "release_not_found"),
     ReleaseFileNotFoundError: (status.HTTP_404_NOT_FOUND, "release_file_not_found"),
     ReleaseActionNotAllowedError: (status.HTTP_409_CONFLICT, "release_action_conflict"),
