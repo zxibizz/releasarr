@@ -170,19 +170,19 @@ class QbittorrentClient:
 
     async def get_torrent(self, info_hash: str) -> dict[str, Any] | None:
         """Get torrent info by hash. Returns None if not found."""
+        try:
+            params = {"hashes": _single_hash(info_hash)}
+        except ValueError:
+            # It names no torrent, or several: reading any of them would be
+            # reading about another release.
+            return None
         await self._ensure_login()
         try:
-            response = await self._client.get(
-                "/torrents/info",
-                params={"hashes": info_hash.lower()},
-            )
+            response = await self._client.get("/torrents/info", params=params)
             if response.status_code == httpx.codes.FORBIDDEN:
                 self._logged_in = False
                 await self._ensure_login()
-                response = await self._client.get(
-                    "/torrents/info",
-                    params={"hashes": info_hash.lower()},
-                )
+                response = await self._client.get("/torrents/info", params=params)
             response.raise_for_status()
             torrents = response.json()
             if torrents and isinstance(torrents, list) and len(torrents) > 0:

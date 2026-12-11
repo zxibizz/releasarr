@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, unquote, urlparse
 
+_HEX_HASH = re.compile(r"[0-9A-F]{40}")
 _BASE32_HASH = re.compile(r"[A-Z2-7]{32}")
 
 
@@ -14,17 +15,17 @@ def _normalise_info_hash(value: str) -> str:
     """Return the hash as the download client knows it.
 
     qBittorrent takes lists of hashes joined by ``|``, and the word ``all`` for
-    every torrent it has. A magnet is user input, so anything that would read as
-    either has to stop here, before it is stored and later deleted by. Magnets
-    may also spell the hash in base32, which is the same torrent as its hex form.
+    every torrent it has. A magnet is user input, so anything but one torrent's
+    hash has to stop here, before it is stored and later deleted by. Magnets may
+    spell the hash in base32, which is the same torrent as its hex form.
     """
 
     info_hash = value.upper()
-    if not info_hash.isascii() or not info_hash.isalnum() or info_hash == "ALL":
-        raise ValueError("magnet_link has an invalid info hash")
+    if _HEX_HASH.fullmatch(info_hash):
+        return info_hash
     if _BASE32_HASH.fullmatch(info_hash):
         return base64.b32decode(info_hash).hex().upper()
-    return info_hash
+    raise ValueError("magnet_link has an invalid info hash")
 
 
 @dataclass(slots=True, frozen=True)
@@ -41,6 +42,10 @@ def parse_magnet(magnet_link: str) -> MagnetInfo:
     Raises:
         ValueError: if the link is not a magnet URI or has no info hash.
     """
+
+    # ``urlparse`` drops line breaks, while qBittorrent takes a link per line.
+    if len(magnet_link.splitlines()) > 1:
+        raise ValueError("magnet_link must be a single link")
 
     parsed = urlparse(magnet_link)
     if parsed.scheme != "magnet":

@@ -82,3 +82,32 @@ async def test_a_hash_naming_more_than_one_torrent_never_reaches_qbittorrent(
         await getattr(client, action)(info_hash)
 
     assert not [path for path in paths if "/torrents/" in path]
+
+
+@pytest.mark.parametrize("info_hash", ["all", "ALL", f"{'a' * 40}|{'b' * 40}", ""])
+@pytest.mark.asyncio
+async def test_a_hash_naming_more_than_one_torrent_reads_as_none(info_hash: str) -> None:
+    """Any of them would be read as the state of the release that has the hash."""
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, text="Ok.")
+        return httpx.Response(200, json=[{"hash": "c" * 40, "save_path": "/somewhere"}])
+
+    assert await _client(httpx.MockTransport(handler)).get_torrent(info_hash) is None
+
+
+@pytest.mark.asyncio
+async def test_a_torrent_is_read_by_its_hash() -> None:
+    asked: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, text="Ok.")
+        asked.append(request.url.params["hashes"])
+        return httpx.Response(200, json=[{"hash": "a" * 40}])
+
+    torrent = await _client(httpx.MockTransport(handler)).get_torrent("A" * 40)
+
+    assert torrent == {"hash": "a" * 40}
+    assert asked == ["a" * 40]

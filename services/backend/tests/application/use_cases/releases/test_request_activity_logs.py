@@ -170,7 +170,7 @@ async def test_a_failed_grab_logs_against_the_request(
         release_id="rel-1",
         release_name="Example.S01E01",
         size="1 GB",
-        magnet_link="magnet:?xt=urn:btih:ABC123",
+        magnet_link=f"magnet:?xt=urn:btih:{'ab' * 20}",
         torrent_file_url=None,
         info_url=None,
         seeders=10,

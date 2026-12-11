@@ -89,7 +89,7 @@ async def test_create_release_persists_record(
     await seed_requests(["req-1", "req-2"])
 
     command = CreateReleaseData(
-        magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890&dn=Test+Release",
+        magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12&dn=Test+Release",
         request_ids=["req-1", "req-2"],
         name="Test Release",
         id="release-test-1",
@@ -103,7 +103,7 @@ async def test_create_release_persists_record(
     record = await repository.create_release(command)
 
     assert record.name == "Test Release"
-    assert record.info_hash == "ABCDEF1234567890"
+    assert record.info_hash == "ABCDEF1234567890ABCDEF1234567890ABCDEF12"
     assert set(record.request_ids) == {"req-1", "req-2"}
     assert record.status is ReleaseStatus.PENDING
     assert record.info_url == "https://tracker.example/release-test-1"
@@ -201,7 +201,7 @@ async def test_list_releases_filters_by_owner(
     for release_id, request_ids in {**links, "nobodys": ["req-nobody"]}.items():
         await repository.create_release(
             CreateReleaseData(
-                magnet_link=f"magnet:?xt=urn:btih:ABC{release_id}",
+                magnet_link=f"magnet:?xt=urn:btih:{release_id.encode().hex():0>40}",
                 request_ids=request_ids,
                 id=release_id,
                 name=release_id,
@@ -231,7 +231,7 @@ async def test_releases_are_found_by_info_hash_whatever_its_case(
     await seed_requests(["req-1"])
     await repository.create_release(
         CreateReleaseData(
-            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890",
+            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12",
             request_ids=["req-1"],
             id="rel-1",
             name="rel-1",
@@ -240,7 +240,10 @@ async def test_releases_are_found_by_info_hash_whatever_its_case(
         )
     )
 
-    for info_hash in ("ABCDEF1234567890", "abcdef1234567890"):
+    for info_hash in (
+        "ABCDEF1234567890ABCDEF1234567890ABCDEF12",
+        "abcdef1234567890abcdef1234567890abcdef12",
+    ):
         (release,) = await repository.get_releases_by_info_hash(info_hash)
         assert release.id == "rel-1"
     assert await repository.get_releases_by_info_hash("ABCDEF") == []
