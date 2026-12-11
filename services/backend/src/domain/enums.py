@@ -23,6 +23,13 @@ class MediaRequestStatus(StrEnum):
     FAILED = "failed"
 
 
+class RepeatRefusal(StrEnum):
+    """Why asking for a title that has a request came to nothing."""
+
+    ALREADY_IN_LIBRARY = "already_in_library"
+    ALREADY_REQUESTED = "already_requested"
+
+
 class RequestSort(StrEnum):
     CREATED_DESC = "created_desc"
     CREATED_ASC = "created_asc"
@@ -242,6 +249,7 @@ __all__ = [
     "MediaRequestStatus",
     "MediaType",
     "ReleaseStatus",
+    "RepeatRefusal",
     "RequestLogLevel",
     "SyncJobKind",
     "SyncJobStatus",

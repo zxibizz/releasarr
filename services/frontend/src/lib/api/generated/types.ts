@@ -1857,14 +1857,19 @@ export interface components {
         AddRequestResponse: {
             /** @description One request per requested season for a series, a single one for a movie. */
             requests: components["schemas"]["MediaRequest"][];
+            /** @description What was asked for and left as it was, as it has a request already. */
+            skipped: components["schemas"]["SkippedMedia"][];
+        };
+        SkippedMedia: {
+            /** @description Absent for a movie. */
+            season_number?: number | null;
             /**
-             * @description Whether any of what was asked for is already another user's request.
-             *     The caller cannot see such a request, so it is left out of `requests`
-             *     and left as it was.
+             * @description `already_in_library`: the request is completed. `already_requested`:
+             *     it is not, and is being looked for, downloaded or waited for. Whose
+             *     request it is, the caller is not told.
+             * @enum {string}
              */
-            requested_by_others: boolean;
-            /** @description Which seasons those are, for a series. Empty for a movie. */
-            seasons_requested_by_others: number[];
+            reason: "already_in_library" | "already_requested";
         };
         /**
          * @description Admin bypasses every per-user permission flag below.
@@ -3845,10 +3850,10 @@ export interface operations {
         responses: {
             /**
              * @description The requests, one per season for a series, whether created now or
-             *     there already. A completed one is reopened, and one without an owner
-             *     becomes the caller's, unless the caller sees every request anyway.
-             *     One that belongs to somebody else is left out and unchanged, which
-             *     `requested_by_others` says.
+             *     there already; a completed one is reopened. What has a request the
+             *     caller may not change - another user's, or nobody's - is named in
+             *     `skipped` instead. Nothing is changed for it, in Sonarr and Radarr
+             *     included, and where nothing else was asked for, nothing at all is.
              */
             201: {
                 headers: {

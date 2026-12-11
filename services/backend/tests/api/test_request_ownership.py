@@ -13,7 +13,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 import pytest
@@ -47,6 +47,7 @@ from src.application.interfaces.tvdb import TvdbSearchResult
 from src.application.interfaces.users import CreateUserData
 from src.application.use_cases.auth import Principal
 from src.application.use_cases.auth.permissions import RequestScope, build_service_principal
+from src.application.use_cases.requests import repeat_request
 from src.core.container import AppContainer
 from src.db import Base
 from src.db.session import DBManager
@@ -205,11 +206,12 @@ class World:
             for table in Base.metadata.sorted_tables:
                 result = await session.execute(select(table))
                 rows.append((table.name, sorted(repr(tuple(row)) for row in result)))
-        sonarr = self.sonarr
+        sonarr, radarr = self.sonarr, cast(Any, self.container.services.radarr)
         return [
             rows,
             list(self.calls),
             [list(sonarr.added), list(sonarr.monitored), list(sonarr.deleted), list(sonarr.moved)],
+            [list(radarr.added), list(radarr.monitored)],
         ]
 
     async def request_ids(self) -> set[str]:
@@ -1105,36 +1107,6 @@ async def test_seasons_requested_by_others_are_shown_without_saying_whose(world:
         assert [season["request_id"] for season in seasons] == list(REQUESTS)
 
 
-@pytest.mark.asyncio
-async def test_adding_a_title_somebody_else_asked_for_leaves_their_request_alone(
-    world: World,
-) -> None:
-    for request_id in ("req-alice", "req-bob"):
-        await world.set_status(request_id, MediaRequestStatus.COMPLETED)
-
-    response = await world.call(
-        "alice",
-        "POST",
-        "/discover/requests",
-        {
-            "type": "series",
-            "provider_id": 555,
-            "root_folder_path": "/tv",
-            "season_numbers": [1, 2],
-        },
-    )
-
-    assert response.status_code == 201, response.text
-    body = response.json()
-    assert [request["id"] for request in body["requests"]] == ["req-alice"]
-    assert (body["requested_by_others"], body["seasons_requested_by_others"]) == (True, [2])
-    records = world.container.repositories.media_requests
-    mine, theirs = await records.get_request("req-alice"), await records.get_request("req-bob")
-    assert mine is not None and mine.status is not MediaRequestStatus.COMPLETED
-    assert theirs is not None and theirs.status is MediaRequestStatus.COMPLETED
-    assert await world.owner("req-bob") == "bob"
-
-
 def _ask(season_numbers: list[int] | None = None) -> dict[str, Any]:
     if season_numbers is None:
         return {"type": "movie", "provider_id": MOVIE_TMDB_ID, "root_folder_path": "/movies"}
@@ -1143,75 +1115,171 @@ def _ask(season_numbers: list[int] | None = None) -> dict[str, Any]:
         "provider_id": 555,
         "root_folder_path": "/tv",
         "season_numbers": season_numbers,
+        "monitor_new_seasons": True,
     }
+
+
+def _skipped(season_number: int | None, reason: str) -> dict[str, Any]:
+    return {"season_number": season_number, "reason": reason}
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (status, "already_in_library" if status == "completed" else "already_requested")
+        for status in MediaRequestStatus
+    ],
+)
+@pytest.mark.parametrize("owner", ["bob", None])
+@pytest.mark.parametrize("kind", ["movie", "season"])
+@pytest.mark.asyncio
+async def test_asking_for_what_is_requested_already_changes_nothing(
+    world: World, kind: str, owner: str | None, status: MediaRequestStatus, reason: str
+) -> None:
+    """Neither in releasarr nor in Sonarr or Radarr, and nor does it say whose it is."""
+
+    if kind == "movie":
+        await add_request(world.container, "req-movie", owner, None)
+        request_id, season, body = "req-movie", None, _ask()
+    else:
+        request_id, season = ("req-bob", 2) if owner else ("req-nobody", 3)
+        body = _ask([season])
+    await world.set_status(request_id, status)
+    before = await world.state()
+
+    response = await world.call("alice", "POST", "/discover/requests", body)
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {"requests": [], "skipped": [_skipped(season, reason)]}
+    assert await world.state() == before
+    assert (await world.call("alice", "GET", f"/requests/{request_id}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_seasons_already_requested_do_not_hold_up_the_others(world: World) -> None:
+    for request_id in ("req-alice", "req-bob"):
+        await world.set_status(request_id, MediaRequestStatus.COMPLETED)
+
+    response = await world.call("alice", "POST", "/discover/requests", _ask([1, 2, 3]))
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert [(item["id"], item["status"]) for item in body["requests"]] == [("req-alice", "pending")]
+    assert body["skipped"] == [
+        _skipped(2, "already_in_library"),
+        _skipped(3, "already_requested"),
+    ]
+    assert [write["monitor"] for write in world.sonarr.monitored] == [[1]]
+    assert [await world.owner(request_id) for request_id in REQUESTS] == list(REQUESTS.values())
+
+
+@pytest.mark.parametrize("owner", ["bob", None])
+@pytest.mark.asyncio
+async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
+    world: World, monkeypatch: pytest.MonkeyPatch, owner: str | None
+) -> None:
+    """While Sonarr was being waited for, long after it was looked for."""
+
+    await world.container.repositories.media_requests.delete_request("req-nobody")
+    wait = world.sonarr.wait_for_series_episodes
+
+    async def wait_while_it_is_requested(*args: Any, **kwargs: Any) -> Any:
+        await add_request(world.container, "req-late", owner, 3)
+        await world.set_status("req-late", MediaRequestStatus.COMPLETED)
+        return await wait(*args, **kwargs)
+
+    monkeypatch.setattr(world.sonarr, "wait_for_series_episodes", wait_while_it_is_requested)
+
+    response = await world.call("alice", "POST", "/discover/requests", _ask([3]))
+
+    assert response.json() == {"requests": [], "skipped": [_skipped(3, "already_in_library")]}
+    record = await world.container.repositories.media_requests.get_request("req-late")
+    assert record is not None
+    assert (record.status, record.owner_user_id) == (MediaRequestStatus.COMPLETED, owner)
 
 
 @pytest.mark.parametrize(
     "status", [MediaRequestStatus.COMPLETED, MediaRequestStatus.SEARCHING], ids=str
 )
-@pytest.mark.parametrize("kind", ["movie", "season"])
 @pytest.mark.asyncio
-async def test_asking_for_a_title_nobody_owns_takes_it_over(
-    world: World, kind: str, status: MediaRequestStatus
+async def test_asking_for_a_title_nobody_owns_gives_no_rights_to_it(
+    world: World, status: MediaRequestStatus
 ) -> None:
-    """It was asked for, so it is reopened, and for whoever asked to see."""
+    """Or anybody could have the files of any of them deleted, and lock others out."""
 
-    if kind == "movie":
-        await add_request(world.container, "req-movie", None, None)
-    request_id, seasons = ("req-movie", None) if kind == "movie" else ("req-nobody", [3])
-    await world.set_status(request_id, status)
-    expected = "pending" if status is MediaRequestStatus.COMPLETED else status.value
+    await world.set_status("req-nobody", status)
+    # What mapping a season pack bob grabbed leaves behind.
+    await add_release(world.container, "rel-bobs-pack", ["req-bob", "req-nobody"])
 
-    response = await world.call("alice", "POST", "/discover/requests", _ask(seasons))
-
-    assert response.status_code == 201, response.text
-    body = response.json()
-    assert [(item["id"], item["status"]) for item in body["requests"]] == [(request_id, expected)]
-    assert (body["requested_by_others"], body["seasons_requested_by_others"]) == (False, [])
-    assert await world.owner(request_id) == "alice"
-    for user in ("alice", "viewer", "admin"):
-        assert (await world.call(user, "GET", f"/requests/{request_id}")).status_code == 200
-
-    # And it is hers now, as if it had been from the start.
-    response = await world.call("bob", "POST", "/discover/requests", _ask(seasons))
-    body = response.json()
-    assert (body["requests"], body["requested_by_others"]) == ([], True)
-    assert body["seasons_requested_by_others"] == (seasons or [])
-    assert await world.owner(request_id) == "alice"
+    for asked in (False, True):
+        if asked:
+            response = await world.call("alice", "POST", "/discover/requests", _ask([3]))
+            assert response.status_code == 201, response.text
+        before = await world.state()
+        for path in ("/requests/req-nobody", f"/releases/{encoded('rel-nobody')}"):
+            assert (await world.call("alice", "DELETE", path)).status_code == 404
+        assert await world.state() == before
+        response = await world.call("bob", "POST", f"/releases/{encoded('rel-bobs-pack')}/pause")
+        assert response.status_code == 202, response.text
+    assert await world.owner("req-nobody") is None
 
 
 @pytest.mark.parametrize("user", ["viewer", "admin", "service"])
 @pytest.mark.asyncio
-async def test_whoever_sees_every_request_takes_none_over(world: World, user: str) -> None:
+async def test_whoever_sees_every_request_reopens_any(world: World, user: str) -> None:
     await world.set_status("req-nobody", MediaRequestStatus.COMPLETED)
 
     response = await world.call(user, "POST", "/discover/requests", _ask([2, 3]))
 
     body = response.json()
-    assert [item["id"] for item in body["requests"]] == ["req-bob", "req-nobody"]
-    assert body["requests"][1]["status"] == "pending"
-    assert (body["requested_by_others"], body["seasons_requested_by_others"]) == (False, [])
+    assert [(item["id"], item["status"]) for item in body["requests"]] == [
+        ("req-bob", "searching"),
+        ("req-nobody", "pending"),
+    ]
+    assert body["skipped"] == []
+    assert [write["monitor"] for write in world.sonarr.monitored] == [[2, 3]]
     assert (await world.owner("req-nobody"), await world.owner("req-bob")) == (None, "bob")
 
 
+@pytest.mark.parametrize(
+    ("user", "kind"),
+    [
+        ("alice", "movie"),
+        ("alice", "season"),
+        ("viewer", "season"),
+        ("admin", "movie"),
+        ("service", "season"),
+    ],
+)
+@pytest.mark.parametrize("reopen", [True, False])
 @pytest.mark.asyncio
-async def test_asking_for_a_movie_somebody_else_asked_for_is_said_to_have_done_nothing(
-    world: World,
+async def test_reopening_completed_requests_is_switched_off_for_everybody_in_one_place(
+    world: World, monkeypatch: pytest.MonkeyPatch, reopen: bool, user: str, kind: str
 ) -> None:
-    await add_request(world.container, "req-movie", "bob", None)
-    await world.set_status("req-movie", MediaRequestStatus.COMPLETED)
+    monkeypatch.setattr(repeat_request, "REOPEN_COMPLETED", reopen)
+    await add_request(world.container, "req-movie", "alice", None)
+    request_id, season = ("req-movie", None) if kind == "movie" else ("req-alice", 1)
+    body = _ask([season] if season else None)
+    await world.set_status(request_id, MediaRequestStatus.COMPLETED)
+    before = await world.state()
 
-    response = await world.call("alice", "POST", "/discover/requests", _ask())
+    response = await world.call(user, "POST", "/discover/requests", body)
 
     assert response.status_code == 201, response.text
-    assert response.json() == {
-        "requests": [],
-        "requested_by_others": True,
-        "seasons_requested_by_others": [],
-    }
-    record = await world.container.repositories.media_requests.get_request("req-movie")
-    assert record is not None
-    assert (record.status, record.owner_user_id) == (MediaRequestStatus.COMPLETED, "bob")
+    found = [(item["id"], item["status"]) for item in response.json()["requests"]]
+    if reopen:
+        assert (found, response.json()["skipped"]) == ([(request_id, "pending")], [])
+        assert (await world.state())[2:] != before[2:]
+    else:
+        assert found == []
+        assert response.json()["skipped"] == [_skipped(season, "already_in_library")]
+        assert await world.state() == before
+
+    # One still being looked for is the caller's to ask for either way.
+    await world.set_status(request_id, MediaRequestStatus.SEARCHING)
+    response = await world.call(user, "POST", "/discover/requests", body)
+    assert [item["id"] for item in response.json()["requests"]] == [request_id]
+    assert response.json()["skipped"] == []
 
 
 @pytest.mark.asyncio

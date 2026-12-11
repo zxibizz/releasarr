@@ -2,11 +2,13 @@
 
 from .add_request import AddMediaRequestCommand, AddMediaRequestUseCase
 from .dto import (
+    AddMediaRequestResultDTO,
     LibraryFolderDTO,
     MediaSearchResultDTO,
     RootFolderDTO,
     SeasonOptionDTO,
     SeriesSeasonsDTO,
+    SkippedMediaDTO,
 )
 from .exceptions import (
     DisallowedRootFolderError,
@@ -34,6 +36,7 @@ from .search_media import SearchMediaUseCase
 
 __all__ = [
     "AddMediaRequestCommand",
+    "AddMediaRequestResultDTO",
     "AddMediaRequestUseCase",
     "DisallowedRootFolderError",
     "GetLibraryFolderUseCase",
@@ -55,6 +58,7 @@ __all__ = [
     "SeasonSelectionError",
     "SeasonsUnmanageableError",
     "SeriesSeasonsDTO",
+    "SkippedMediaDTO",
     "UpdateRequestSeasonsCommand",
     "UpdateRequestSeasonsUseCase",
 ]

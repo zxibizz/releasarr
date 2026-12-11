@@ -1379,10 +1379,10 @@ paths:
         '201':
           description: |
             The requests, one per season for a series, whether created now or
-            there already. A completed one is reopened, and one without an owner
-            becomes the caller's, unless the caller sees every request anyway.
-            One that belongs to somebody else is left out and unchanged, which
-            `requested_by_others` says.
+            there already; a completed one is reopened. What has a request the
+            caller may not change - another user's, or nobody's - is named in
+            `skipped` instead. Nothing is changed for it, in Sonarr and Radarr
+            included, and where nothing else was asked for, nothing at all is.
           content:
             application/json:
               schema:
@@ -4201,24 +4201,33 @@ components:
           default: false
     AddRequestResponse:
       type: object
-      required: [requests, requested_by_others, seasons_requested_by_others]
+      required: [requests, skipped]
       properties:
         requests:
           type: array
           description: One request per requested season for a series, a single one for a movie.
           items:
             $ref: '#/components/schemas/MediaRequest'
-        requested_by_others:
-          type: boolean
-          description: |
-            Whether any of what was asked for is already another user's request.
-            The caller cannot see such a request, so it is left out of `requests`
-            and left as it was.
-        seasons_requested_by_others:
+        skipped:
           type: array
-          description: Which seasons those are, for a series. Empty for a movie.
+          description: What was asked for and left as it was, as it has a request already.
           items:
-            type: integer
+            $ref: '#/components/schemas/SkippedMedia'
+    SkippedMedia:
+      type: object
+      required: [reason]
+      properties:
+        season_number:
+          type: integer
+          nullable: true
+          description: Absent for a movie.
+        reason:
+          type: string
+          enum: [already_in_library, already_requested]
+          description: |
+            `already_in_library`: the request is completed. `already_requested`:
+            it is not, and is being looked for, downloaded or waited for. Whose
+            request it is, the caller is not told.
     UserRole:
       type: string
       enum: [admin, user]

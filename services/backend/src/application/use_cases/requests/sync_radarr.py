@@ -19,7 +19,7 @@ from src.application.interfaces.radarr import MovieDetails, RadarrService
 from src.application.interfaces.tmdb import TmdbMovieMetadata, TmdbService
 from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
-from src.application.use_cases.requests.repeat_request import apply_repeat_request
+from src.application.use_cases.requests.repeat_request import reopens
 from src.application.use_cases.requests.state import ArrCompletion
 from src.application.utility.localization import (
     LocalizationPicker,
@@ -131,7 +131,7 @@ class SyncRadarrMediaRequestsUseCase:
         Serves the add-request flow, where the request has to exist by the time
         the call returns. Completing and pruning belong to the full sweep alone.
         ``scope`` is what the caller may change, which is what asking for a movie
-        again does to its request; see :func:`apply_repeat_request`.
+        again does to its request; see :func:`reopens`.
         """
 
         self._metadata_cache.clear()
@@ -219,8 +219,8 @@ class SyncRadarrMediaRequestsUseCase:
             radarr_movie_id=details.id,
             localizations=localizations,
         )
-        if asked_by is not None:
-            apply_repeat_request(update, existing, asked_by)
+        if asked_by is not None and reopens(existing, asked_by):
+            update.status = MediaRequestStatus.PENDING
         await self._repository.update_request(existing.id, update)
         self._logger.debug(
             "Updated media request for Radarr movie",

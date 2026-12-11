@@ -36,6 +36,7 @@ from src.schemas.discover import (
     RootFoldersResponse,
     SeasonOption,
     SeriesSeasonsResponse,
+    SkippedMedia,
 )
 from src.schemas.requests import MediaRequest, MovieRequest, SeriesRequest
 
@@ -178,7 +179,6 @@ async def list_root_folders(
 async def add_request(
     payload: AddRequestPayload,
     principal: Principal = Depends(require_user),
-    access: RequestAccess = Depends(get_request_access),
     add_request_use_case: AddMediaRequestUseCase = Depends(_add_request_use_case),
 ) -> AddRequestResponse:
     command = AddMediaRequestCommand(
@@ -191,16 +191,12 @@ async def add_request(
         allowed_root_folders=allowed_root_folders(principal.user),
         scope=principal.change_scope,
     )
-    requests = await add_request_use_case.execute(command)
-    # A title requested before answers with the request it already has, which
-    # can be one the caller cannot see.
-    visible = await access.visible_requests(principal.scope, [dto.id for dto in requests])
-    hidden = [dto for dto in requests if dto.id not in visible]
+    result = await add_request_use_case.execute(command)
     return AddRequestResponse(
-        requests=[_dto_to_schema(dto) for dto in requests if dto.id in visible],
-        requested_by_others=bool(hidden),
-        seasons_requested_by_others=[
-            dto.season_number for dto in hidden if isinstance(dto, SeriesRequestDTO)
+        requests=[_dto_to_schema(dto) for dto in result.requests],
+        skipped=[
+            SkippedMedia(season_number=skip.season_number, reason=skip.reason)
+            for skip in result.skipped
         ],
     )
 

@@ -21,6 +21,7 @@ from src.api.routes.discover import (
 )
 from src.application.use_cases.discover import (
     AddMediaRequestCommand,
+    AddMediaRequestResultDTO,
     MediaSearchResultDTO,
     RootFolderDTO,
     SeasonOptionDTO,
@@ -112,11 +113,11 @@ class FakeAddRequestUseCase:
         self._error = error
         self.commands: list[AddMediaRequestCommand] = []
 
-    async def execute(self, command: AddMediaRequestCommand) -> list[MediaRequestDTO]:
+    async def execute(self, command: AddMediaRequestCommand) -> AddMediaRequestResultDTO:
         self.commands.append(command)
         if self._error is not None:
             raise self._error
-        return self._requests
+        return AddMediaRequestResultDTO(requests=self._requests)
 
 
 def make_series_request(request_id: str = "req-1") -> SeriesRequestDTO:

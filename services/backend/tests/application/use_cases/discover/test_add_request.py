@@ -112,7 +112,7 @@ async def test_adding_a_new_series_creates_a_request_per_season() -> None:
     repository = FakeMediaRequestRepository()
     sonarr = series_sonarr()
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=sonarr,
         radarr=FakeRadarrService(),
@@ -124,6 +124,7 @@ async def test_adding_a_new_series_creates_a_request_per_season() -> None:
             season_numbers=[2, 1],
         )
     )
+    requests = result.requests
 
     assert sonarr.added == [
         {
@@ -158,7 +159,7 @@ async def test_a_new_series_is_left_monitoring_only_the_requested_seasons() -> N
         },
     )
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=sonarr,
         radarr=FakeRadarrService(),
@@ -170,6 +171,7 @@ async def test_a_new_series_is_left_monitoring_only_the_requested_seasons() -> N
             season_numbers=[1],
         )
     )
+    requests = result.requests
 
     assert sonarr.monitored == [
         {
@@ -218,7 +220,7 @@ async def test_a_series_already_in_the_library_is_monitored_rather_than_added() 
     repository = FakeMediaRequestRepository()
     sonarr = series_sonarr(existing_series_id=12)
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=sonarr,
         radarr=FakeRadarrService(),
@@ -230,6 +232,7 @@ async def test_a_series_already_in_the_library_is_monitored_rather_than_added() 
             season_numbers=[2],
         )
     )
+    requests = result.requests
 
     assert sonarr.added == []
     assert sonarr.monitored == [
@@ -244,7 +247,7 @@ async def test_requesting_a_season_that_already_has_a_request_refreshes_it() -> 
         records={"req-1": make_record("req-1", season_number=1, sonarr_series_id=12)}
     )
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=series_sonarr(existing_series_id=12),
         radarr=FakeRadarrService(),
@@ -256,6 +259,7 @@ async def test_requesting_a_season_that_already_has_a_request_refreshes_it() -> 
             season_numbers=[1],
         )
     )
+    requests = result.requests
 
     assert repository.created == []
     assert [request.id for request in requests] == ["req-1"]
@@ -274,7 +278,7 @@ async def test_a_completed_request_is_reopened_when_requested_again() -> None:
         }
     )
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=series_sonarr(existing_series_id=12),
         radarr=FakeRadarrService(),
@@ -286,6 +290,7 @@ async def test_a_completed_request_is_reopened_when_requested_again() -> None:
             season_numbers=[1],
         )
     )
+    requests = result.requests
 
     assert requests[0].status == MediaRequestStatus.PENDING
 
@@ -334,7 +339,7 @@ async def test_a_series_in_the_library_takes_no_season_as_a_new_seasons_change()
     repository = FakeMediaRequestRepository()
     sonarr = series_sonarr(existing_series_id=12)
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=sonarr,
         radarr=FakeRadarrService(),
@@ -347,6 +352,7 @@ async def test_a_series_in_the_library_takes_no_season_as_a_new_seasons_change()
             monitor_new_seasons=True,
         )
     )
+    requests = result.requests
 
     assert requests == []
     assert repository.created == []
@@ -383,7 +389,7 @@ async def test_a_season_is_accepted_when_the_lookup_reports_none_at_all() -> Non
 
     sonarr = series_sonarr(season_numbers=[])
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=FakeMediaRequestRepository(),
         sonarr=sonarr,
         radarr=FakeRadarrService(),
@@ -395,6 +401,7 @@ async def test_a_season_is_accepted_when_the_lookup_reports_none_at_all() -> Non
             season_numbers=[1],
         )
     )
+    requests = result.requests
 
     assert sonarr.added[0]["monitored_seasons"] == [1]
     assert len(requests) == 1
@@ -444,7 +451,7 @@ async def test_the_root_folder_is_not_checked_for_a_series_already_added() -> No
 
     sonarr = series_sonarr(existing_series_id=12)
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=FakeMediaRequestRepository(),
         sonarr=sonarr,
         radarr=FakeRadarrService(),
@@ -456,6 +463,7 @@ async def test_the_root_folder_is_not_checked_for_a_series_already_added() -> No
             season_numbers=[1],
         )
     )
+    requests = result.requests
 
     assert len(requests) == 1
 
@@ -509,7 +517,7 @@ async def test_adding_a_new_movie_creates_its_request() -> None:
         root_folders=[ArrRootFolder(path="/movies", free_space=2048)],
     )
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=repository,
         sonarr=FakeSonarrService(),
         radarr=radarr,
@@ -520,6 +528,7 @@ async def test_adding_a_new_movie_creates_its_request() -> None:
             root_folder_path="/movies",
         )
     )
+    requests = result.requests
 
     assert radarr.added == [
         {"tmdb_id": 777, "root_folder_path": "/movies", "quality_profile_id": 2}
@@ -538,7 +547,7 @@ async def test_a_movie_already_in_the_library_is_monitored_rather_than_added() -
         catalogue={31: make_movie_details(31)},
     )
 
-    requests = await build_use_case(
+    result = await build_use_case(
         repository=FakeMediaRequestRepository(),
         sonarr=FakeSonarrService(),
         radarr=radarr,
@@ -549,6 +558,7 @@ async def test_a_movie_already_in_the_library_is_monitored_rather_than_added() -
             root_folder_path="/movies",
         )
     )
+    requests = result.requests
 
     assert radarr.added == []
     assert radarr.monitored == [(31, True)]

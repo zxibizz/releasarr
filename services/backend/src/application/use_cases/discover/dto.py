@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from src.domain.enums import MediaRequestStatus, MediaType
+from src.application.use_cases.requests.dto import MediaRequestDTO
+from src.domain.enums import MediaRequestStatus, MediaType, RepeatRefusal
 
 
 @dataclass(slots=True)
@@ -73,10 +74,29 @@ class LibraryFolderDTO:
     root_folder_path: str | None = None
 
 
+@dataclass(slots=True)
+class SkippedMediaDTO:
+    """Something asked for that was left as it was, as it has a request already."""
+
+    reason: RepeatRefusal
+    # Absent for a movie.
+    season_number: int | None = None
+
+
+@dataclass(slots=True)
+class AddMediaRequestResultDTO:
+    """What came of asking for a series or movie."""
+
+    requests: list[MediaRequestDTO] = field(default_factory=list)
+    skipped: list[SkippedMediaDTO] = field(default_factory=list)
+
+
 __all__ = [
+    "AddMediaRequestResultDTO",
     "LibraryFolderDTO",
     "MediaSearchResultDTO",
     "RootFolderDTO",
     "SeasonOptionDTO",
     "SeriesSeasonsDTO",
+    "SkippedMediaDTO",
 ]

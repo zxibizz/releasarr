@@ -5,7 +5,7 @@ from __future__ import annotations
 from pydantic import Field
 
 from src.schemas.base import APIModel
-from src.schemas.enums import MediaRequestStatus, MediaType
+from src.schemas.enums import MediaRequestStatus, MediaType, RepeatRefusal
 from src.schemas.requests import MediaRequest
 
 
@@ -92,18 +92,25 @@ class AddRequestPayload(APIModel):
     monitor_new_seasons: bool = False
 
 
+class SkippedMedia(APIModel):
+    """Something asked for that was left as it was, as it has a request already."""
+
+    # Absent for a movie.
+    season_number: int | None = None
+    reason: RepeatRefusal
+
+
 class AddRequestResponse(APIModel):
     """The requests for the added media, one per season for a series.
 
-    A movie or season another user asked for first has a request the caller cannot
-    see. It is left out of ``requests``, and said here instead, so that an answer
-    without it does not read as one that worked.
+    A movie or season with a request the caller may not change is left out of
+    ``requests`` and named here instead, so that an answer without it does not
+    read as one that worked. That is all it says: the request is not the caller's
+    to see.
     """
 
     requests: list[MediaRequest]
-    requested_by_others: bool = False
-    # Which seasons, for a series.
-    seasons_requested_by_others: list[int] = Field(default_factory=list)
+    skipped: list[SkippedMedia] = Field(default_factory=list)
 
 
 class UpdateSeasonsPayload(APIModel):
@@ -133,5 +140,6 @@ __all__ = [
     "RootFoldersResponse",
     "SeasonOption",
     "SeriesSeasonsResponse",
+    "SkippedMedia",
     "UpdateSeasonsPayload",
 ]
