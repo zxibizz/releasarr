@@ -476,6 +476,8 @@ export const resources = {
         added_one: 'Added {{count}} request',
         added_other: 'Added {{count}} requests',
         monitoringUpdated: 'Monitoring updated',
+        requestedByOthers: 'Another user has already requested this',
+        seasonsRequestedByOthers: 'Seasons another user has already requested: {{seasons}}',
         addFailed: 'Failed to add request',
         empty: {
           title: 'No matches found',
@@ -1693,6 +1695,8 @@ export const resources = {
         added_many: 'Добавлено {{count}} запросов',
         added_other: 'Добавлено {{count}} запросов',
         monitoringUpdated: 'Отслеживание обновлено',
+        requestedByOthers: 'Это уже запросил другой пользователь',
+        seasonsRequestedByOthers: 'Сезоны, которые уже запросил другой пользователь: {{seasons}}',
         addFailed: 'Не удалось добавить запрос',
         empty: {
           title: 'Ничего не найдено',

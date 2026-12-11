@@ -153,6 +153,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            The series already has a request for that season
+            (`season_number_taken`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Validation failed for at least one field.
           content:
@@ -591,8 +599,9 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: |
-            A release with the same identifier already exists, or the torrent
-            belongs to a release the caller may not change.
+            A release with the same identifier already exists
+            (`release_conflict`), or the torrent belongs to a release the caller
+            may not change (`torrent_taken`).
           content:
             application/json:
               schema:
@@ -646,7 +655,8 @@ paths:
           description: Release removed.
         '403':
           description: |
-            The release also serves another user's request (`release_shared`).
+            The release, or another one of the same torrent, also serves another
+            user's request (`release_shared`).
           content:
             application/json:
               schema:
@@ -691,7 +701,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: |
-            The release also serves another user's request (`release_shared`).
+            The release, or another one of the same torrent, also serves another
+            user's request (`release_shared`).
           content:
             application/json:
               schema:
@@ -748,7 +759,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: |
-            The release also serves another user's request (`release_shared`).
+            The release, or another one of the same torrent, also serves another
+            user's request (`release_shared`).
           content:
             application/json:
               schema:
@@ -805,7 +817,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: |
-            The release also serves another user's request (`release_shared`).
+            The release, or another one of the same torrent, also serves another
+            user's request (`release_shared`).
           content:
             application/json:
               schema:
@@ -1058,7 +1071,7 @@ paths:
             (`existing_releases_decision_required`), or the caller found the
             release for another request (`release_found_for_another_request`),
             or its torrent belongs to a release the caller may not change
-            (`release_download_conflict`).
+            (`torrent_taken`).
           content:
             application/json:
               schema:
@@ -1125,9 +1138,9 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: >-
-            The release is already registered, or its torrent belongs to a
-            release the caller may not change, or the request already has
-            releases and `existing_releases` was not supplied
+            The release is already registered (`release_download_conflict`), or
+            its torrent belongs to a release the caller may not change
+            (`torrent_taken`), or the request already has releases and `existing_releases` was not supplied
             (`existing_releases_decision_required`).
           content:
             application/json:
@@ -1365,8 +1378,11 @@ paths:
       responses:
         '201':
           description: |
-            The created requests, one per season for a series. One that already
-            existed and belongs to somebody else is left out, and unchanged.
+            The requests, one per season for a series, whether created now or
+            there already. A completed one is reopened, and one without an owner
+            becomes the caller's, unless the caller sees every request anyway.
+            One that belongs to somebody else is left out and unchanged, which
+            `requested_by_others` says.
           content:
             application/json:
               schema:
@@ -4185,13 +4201,24 @@ components:
           default: false
     AddRequestResponse:
       type: object
-      required: [requests]
+      required: [requests, requested_by_others, seasons_requested_by_others]
       properties:
         requests:
           type: array
           description: One request per requested season for a series, a single one for a movie.
           items:
             $ref: '#/components/schemas/MediaRequest'
+        requested_by_others:
+          type: boolean
+          description: |
+            Whether any of what was asked for is already another user's request.
+            The caller cannot see such a request, so it is left out of `requests`
+            and left as it was.
+        seasons_requested_by_others:
+          type: array
+          description: Which seasons those are, for a series. Empty for a movie.
+          items:
+            type: integer
     UserRole:
       type: string
       enum: [admin, user]

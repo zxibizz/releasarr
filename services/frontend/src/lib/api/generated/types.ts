@@ -1857,6 +1857,14 @@ export interface components {
         AddRequestResponse: {
             /** @description One request per requested season for a series, a single one for a movie. */
             requests: components["schemas"]["MediaRequest"][];
+            /**
+             * @description Whether any of what was asked for is already another user's request.
+             *     The caller cannot see such a request, so it is left out of `requests`
+             *     and left as it was.
+             */
+            requested_by_others: boolean;
+            /** @description Which seasons those are, for a series. Empty for a movie. */
+            seasons_requested_by_others: number[];
         };
         /**
          * @description Admin bypasses every per-user permission flag below.
@@ -2321,6 +2329,18 @@ export interface operations {
             };
             /** @description Request not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /**
+             * @description The series already has a request for that season
+             *     (`season_number_taken`).
+             */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2853,8 +2873,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A release with the same identifier already exists, or the torrent
-             *     belongs to a release the caller may not change.
+             * @description A release with the same identifier already exists
+             *     (`release_conflict`), or the torrent belongs to a release the caller
+             *     may not change (`torrent_taken`).
              */
             409: {
                 headers: {
@@ -2944,7 +2965,10 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The release also serves another user's request (`release_shared`). */
+            /**
+             * @description The release, or another one of the same torrent, also serves another
+             *     user's request (`release_shared`).
+             */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3005,7 +3029,10 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The release also serves another user's request (`release_shared`). */
+            /**
+             * @description The release, or another one of the same torrent, also serves another
+             *     user's request (`release_shared`).
+             */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3084,7 +3111,10 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The release also serves another user's request (`release_shared`). */
+            /**
+             * @description The release, or another one of the same torrent, also serves another
+             *     user's request (`release_shared`).
+             */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3165,7 +3195,10 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The release also serves another user's request (`release_shared`). */
+            /**
+             * @description The release, or another one of the same torrent, also serves another
+             *     user's request (`release_shared`).
+             */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3469,7 +3502,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Request already has an active download, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`), or the caller found the release for another request (`release_found_for_another_request`), or its torrent belongs to a release the caller may not change (`release_download_conflict`). */
+            /** @description Request already has an active download, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`), or the caller found the release for another request (`release_found_for_another_request`), or its torrent belongs to a release the caller may not change (`torrent_taken`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3548,7 +3581,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The release is already registered, or its torrent belongs to a release the caller may not change, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
+            /** @description The release is already registered (`release_download_conflict`), or its torrent belongs to a release the caller may not change (`torrent_taken`), or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3811,8 +3844,11 @@ export interface operations {
         };
         responses: {
             /**
-             * @description The created requests, one per season for a series. One that already
-             *     existed and belongs to somebody else is left out, and unchanged.
+             * @description The requests, one per season for a series, whether created now or
+             *     there already. A completed one is reopened, and one without an owner
+             *     becomes the caller's, unless the caller sees every request anyway.
+             *     One that belongs to somebody else is left out and unchanged, which
+             *     `requested_by_others` says.
              */
             201: {
                 headers: {

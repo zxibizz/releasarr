@@ -55,20 +55,39 @@ export function useAddRequest() {
   return useMutation({
     mutationFn: (payload: AddRequestPayload) => discoverApi.addRequest(payload),
     onSuccess: (response) => {
-      notifications.show({
-        // A series whose every season is already covered is added for its
-        // future-seasons setting alone, and comes back with no request to
-        // announce. "Added 0 requests" would read as a failure.
-        message:
-          response.requests.length === 0
-            ? t('discover.monitoringUpdated', { defaultValue: 'Monitoring updated' })
-            : t('discover.added', {
-                count: response.requests.length,
-                defaultValue: 'Added {{count}} request',
-                defaultValue_other: 'Added {{count}} requests',
-              }),
-        color: 'teal',
-      });
+      if (response.requested_by_others) {
+        // Nothing came of this part: the request is somebody else's, and the
+        // server left it as it was.
+        const seasons = response.seasons_requested_by_others;
+        notifications.show({
+          message:
+            seasons.length === 0
+              ? t('discover.requestedByOthers', {
+                  defaultValue: 'Another user has already requested this',
+                })
+              : t('discover.seasonsRequestedByOthers', {
+                  seasons: seasons.join(', '),
+                  defaultValue: 'Seasons another user has already requested: {{seasons}}',
+                }),
+          color: 'yellow',
+        });
+      }
+      if (response.requests.length > 0 || !response.requested_by_others) {
+        notifications.show({
+          // A series whose every season is already covered is added for its
+          // future-seasons setting alone, and comes back with no request to
+          // announce. "Added 0 requests" would read as a failure.
+          message:
+            response.requests.length === 0
+              ? t('discover.monitoringUpdated', { defaultValue: 'Monitoring updated' })
+              : t('discover.added', {
+                  count: response.requests.length,
+                  defaultValue: 'Added {{count}} request',
+                  defaultValue_other: 'Added {{count}} requests',
+                }),
+          color: 'teal',
+        });
+      }
       // The added media now has requests, so both the request list and the
       // search results that report their state are out of date.
       void queryClient.invalidateQueries({ queryKey: requestKeys.all });

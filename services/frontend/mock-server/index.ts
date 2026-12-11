@@ -733,7 +733,7 @@ api.post('/discover/requests', async (req, res) => {
       season_numbers: Array.isArray(payload.season_numbers) ? payload.season_numbers : undefined,
       monitor_new_seasons: Boolean(payload.monitor_new_seasons),
     });
-    res.status(201).json({ requests });
+    res.status(201).json({ requests, requested_by_others: false, seasons_requested_by_others: [] });
   } catch (error) {
     const code = error instanceof Error ? error.message : 'unknown';
     if (code === 'media_not_found') {

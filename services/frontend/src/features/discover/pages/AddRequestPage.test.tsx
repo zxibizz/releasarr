@@ -1,3 +1,4 @@
+import { notifications } from '@mantine/notifications';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,7 @@ import { AddRequestPage } from '@/features/discover/pages/AddRequestPage';
 import { apiRequest } from '@/lib/api/client';
 import i18n from '@/lib/i18n';
 import { renderWithProviders } from '@/test/utils';
-import type { MediaSearchResult, RootFolder, SeasonOption } from '@/types';
+import type { AddRequestResponse, MediaSearchResult, RootFolder, SeasonOption } from '@/types';
 
 vi.mock('@/lib/api/client', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api/client')>('@/lib/api/client');
@@ -77,6 +78,7 @@ interface RouteStubs {
   inLibrary?: boolean;
   monitorNewSeasons?: boolean;
   searchError?: Error;
+  added?: Partial<AddRequestResponse>;
 }
 
 /** Answers each discover endpoint by path, the way the real client hits them. */
@@ -88,6 +90,7 @@ const stubRoutes = ({
   inLibrary = false,
   monitorNewSeasons = false,
   searchError,
+  added,
 }: RouteStubs) => {
   vi.mocked(apiRequest).mockImplementation((path: string, options = {}) => {
     if (path === '/discover/search') {
@@ -114,7 +117,12 @@ const stubRoutes = ({
       } as never);
     }
     if (path === '/discover/requests') {
-      return Promise.resolve({ requests: [] } as never);
+      return Promise.resolve({
+        requests: [],
+        requested_by_others: false,
+        seasons_requested_by_others: [],
+        ...added,
+      } as never);
     }
     throw new Error(`unexpected path ${path}`);
   });
@@ -157,7 +165,10 @@ describe('AddRequestPage', () => {
   it('credits the metadata providers', () => {
     renderWithProviders(<AddRequestPage />);
 
-    expect(screen.getByRole('link', { name: 'TheTVDB' })).toHaveAttribute('href', 'https://thetvdb.com');
+    expect(screen.getByRole('link', { name: 'TheTVDB' })).toHaveAttribute(
+      'href',
+      'https://thetvdb.com',
+    );
     expect(screen.getByRole('link', { name: 'TMDB' })).toHaveAttribute(
       'href',
       'https://www.themoviedb.org',
@@ -386,6 +397,48 @@ describe('AddRequestPage', () => {
         }),
       ),
     );
+  });
+
+  describe('what it says came of adding', () => {
+    const addMovie = async (added: Partial<AddRequestResponse>) => {
+      const show = vi.spyOn(notifications, 'show');
+      show.mockClear();
+      stubRoutes({ results: [{ ...movieResult, in_library: true, library_id: 31 }], added });
+      renderWithProviders(<AddRequestPage />);
+      await search();
+      await userEvent.click(await screen.findByRole('button', { name: 'Request' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Add request' }));
+      await waitFor(() => expect(show).toHaveBeenCalled());
+      return show.mock.calls.map(([{ message, color }]) => [message, color]);
+    };
+    const requests = [{ id: 'req-1' }] as AddRequestResponse['requests'];
+
+    it('counts the requests', async () => {
+      expect(await addMovie({ requests })).toEqual([['Added 1 request', 'teal']]);
+    });
+
+    it('does not pass a request of somebody else off as done', async () => {
+      expect(await addMovie({ requested_by_others: true })).toEqual([
+        ['Another user has already requested this', 'yellow'],
+      ]);
+    });
+
+    it('tells the seasons of somebody else from those it added', async () => {
+      const added = { requests, requested_by_others: true, seasons_requested_by_others: [2, 4] };
+
+      expect(await addMovie(added)).toEqual([
+        ['Seasons another user has already requested: 2, 4', 'yellow'],
+        ['Added 1 request', 'teal'],
+      ]);
+    });
+
+    it('answers in Russian too', async () => {
+      await act(async () => {
+        await i18n.changeLanguage('ru');
+      });
+      expect(i18n.t('discover.requestedByOthers')).toBe('Это уже запросил другой пользователь');
+      expect(i18n.t('discover.seasonsRequestedByOthers', { seasons: '2, 4' })).toContain('2, 4');
+    });
   });
 
   it('has no season to add for a series Sonarr already covers entirely', async () => {
