@@ -214,6 +214,22 @@ async def test_a_pack_is_mapped_only_to_the_requests_of_whoever_grabbed_it(
     assert await mapper.apply_to(release, [file.id for file in release.files]) == 0
 
 
+@pytest.mark.asyncio
+async def test_a_request_of_others_gets_no_more_of_ones_files_for_having_some(
+    world: World,
+) -> None:
+    """An admin mapped one of them, which is not to have the rest follow."""
+
+    await add_release(
+        world.container, "rel-seasons", ["req-alice", "req-bob"], seasons=(1, 2), by="alice"
+    )
+
+    mapper = world.container.use_cases.releases.export_finished._auto_mapper
+    await mapper.apply(await release_of(world, "rel-seasons"))
+
+    assert await mapped(world, "rel-seasons") == [("req-alice", 1), None]
+
+
 @pytest.mark.parametrize("user", UNRESTRICTED)
 @pytest.mark.asyncio
 async def test_a_pack_grabbed_by_an_unrestricted_user_is_mapped_to_the_whole_series(
@@ -357,14 +373,18 @@ async def test_a_request_given_to_somebody_else_is_not_imported_until_an_admin_m
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = await grab(world, "alice", "req-alice", SEASON_FILES[:1])
+    # Mapped anew, so that it is alice's own doing and not automapping's.
+    path = f"/releases/{encoded(release.id)}/files/mapping"
+    body = _mapping(release.id, None)
+    body["files"][0]["file_id"] = release.files[0].id
+    assert (await world.call("alice", "PUT", path, body)).status_code == 200
+    body["files"][0]["request_mapping"] = _mapping("", "req-alice")["files"][0]["request_mapping"]
+    assert (await world.call("alice", "PUT", path, body)).status_code == 200
     reassigned = await world.call("admin", "PATCH", "/requests/req-alice", {"owner_user_id": "bob"})
     assert reassigned.status_code == 200
 
     assert await imported(world, monkeypatch, release.id) == []
 
-    body = _mapping(release.id, "req-alice")
-    body["files"][0]["file_id"] = release.files[0].id
-    path = f"/releases/{encoded(release.id)}/files/mapping"
     assert (await world.call("admin", "PUT", path, body)).status_code == 200
     assert await imported(world, monkeypatch, release.id) == [1]
 
@@ -487,6 +507,26 @@ async def test_an_unrestricted_user_takes_it_but_never_deletes_it(
         info_hash("own")
     )
     assert (await call_release(world, user, "DELETE", "", release.id)).status_code == 204
+    assert [call[0] for call in world.calls if call[0].startswith("delete")] == []
+
+
+@pytest.mark.asyncio
+async def test_a_torrent_that_was_never_releasarrs_is_not_for_a_second_release_of_it_either(
+    world: World,
+) -> None:
+    downloads(world).torrents[info_hash("own").upper()] = cast(Any, object())
+    _found(world, "admin", "own")
+    for route in ("manual", "download"):
+        path, body = _adding(route, "own")
+        assert (await world.call("admin", "POST", path, body)).status_code == 202
+
+    releases = await world.container.repositories.releases.get_releases_by_info_hash(
+        info_hash("own")
+    )
+    for release in releases:
+        assert (await call_release(world, "admin", "DELETE", "", release.id)).status_code == 204
+
+    assert len(releases) == 2
     assert [call[0] for call in world.calls if call[0].startswith("delete")] == []
 
 

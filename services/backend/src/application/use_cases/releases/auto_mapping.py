@@ -111,9 +111,8 @@ class ReleaseAutoMapper:
     ) -> tuple[list[FileMappingUpdateData], list[ReleaseRequestSnapshot]]:
         """Work out the mappings and the requests considered, storing neither.
 
-        Only requests within ``scope`` are mapped to. The ones the release already
-        serves are returned all the same: files can have been mapped to them by
-        somebody whose scope is wider.
+        Only requests within ``scope`` are mapped to. The others are returned all
+        the same: files can have been mapped to them by somebody whose scope is wider.
 
         The matcher writes each mapping onto the file record as it goes, so the
         records handed in come back carrying the proposals. Callers that only
@@ -121,11 +120,7 @@ class ReleaseAutoMapper:
         fresh set on every read, so anything loaded for this call qualifies.
         """
 
-        candidates = [
-            request
-            for request in await self.candidate_requests(release)
-            if request in release.requests or scope.permits(request.owner_user_id)
-        ]
+        candidates = await self.candidate_requests(release)
         mappable = [request for request in candidates if scope.permits(request.owner_user_id)]
         return self._file_matcher.autocomplete(release.files, mappable), candidates
 
