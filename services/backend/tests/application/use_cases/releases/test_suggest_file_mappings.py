@@ -13,6 +13,7 @@ from src.application.interfaces.releases import (
     ReleaseRecord,
     ReleaseRequestSnapshot,
 )
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.exceptions import ReleaseNotFoundError
 from src.application.use_cases.releases.suggest_file_mappings import (
@@ -21,6 +22,7 @@ from src.application.use_cases.releases.suggest_file_mappings import (
 from src.application.utility.file_matcher import ReleaseFileMatcher
 from src.domain.enums import MediaType, ReleaseStatus
 from tests.builders import stub_media_request_repository
+from tests.fakes import NO_GRABBERS
 
 
 def make_file(file_id: str, path: str) -> ReleaseFileRecord:
@@ -97,6 +99,7 @@ def build_use_case(
         repository=repository,  # type: ignore[arg-type]
         file_matcher=ReleaseFileMatcher(),
         request_repository=stub_media_request_repository(),
+        grabber_scopes=NO_GRABBERS,
     )
     return SuggestReleaseFileMappingsUseCase(
         repository=repository,  # type: ignore[arg-type]
@@ -114,7 +117,7 @@ async def test_suggestions_cover_every_file_the_matcher_resolves() -> None:
     )
     repository = FakeReleaseRepository(release)
 
-    suggestions = await build_use_case(repository).execute("rel-1")
+    suggestions = await build_use_case(repository).execute("rel-1", RequestScope.unrestricted())
 
     assert [(item.file_id, item.request_mapping.request_id) for item in suggestions] == [
         ("a", "req-1"),
@@ -134,7 +137,7 @@ async def test_suggesting_stores_nothing() -> None:
     )
     repository = FakeReleaseRepository(release)
 
-    await build_use_case(repository).execute("rel-1")
+    await build_use_case(repository).execute("rel-1", RequestScope.unrestricted())
 
     assert repository.writes == []
 
@@ -152,7 +155,7 @@ async def test_files_the_matcher_cannot_place_are_left_out() -> None:
     )
     repository = FakeReleaseRepository(release)
 
-    suggestions = await build_use_case(repository).execute("rel-1")
+    suggestions = await build_use_case(repository).execute("rel-1", RequestScope.unrestricted())
 
     assert [item.file_id for item in suggestions] == ["a"]
 
@@ -170,11 +173,11 @@ async def test_a_mapping_already_stored_is_not_offered_again() -> None:
         make_release(files=[file_record], requests=[make_request("req-1", 1)])
     )
 
-    assert await build_use_case(repository).execute("rel-1") == []
+    assert await build_use_case(repository).execute("rel-1", RequestScope.unrestricted()) == []
 
 
 async def test_an_unknown_release_is_rejected() -> None:
     repository = FakeReleaseRepository(None)
 
     with pytest.raises(ReleaseNotFoundError):
-        await build_use_case(repository).execute("missing")
+        await build_use_case(repository).execute("missing", RequestScope.unrestricted())

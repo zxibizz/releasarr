@@ -13,6 +13,8 @@ from src.application.interfaces.releases import (
     ReleaseRepository,
     ReleaseRequestSnapshot,
 )
+from src.application.use_cases.auth.permissions import RequestScope
+from src.application.use_cases.releases.mapping_rights import GrabberScopes
 from src.application.utility.file_matcher import ReleaseFileMatcher
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaType
@@ -23,7 +25,8 @@ class ReleaseAutoMapper:
 
     Runs both when a release is grabbed and again before it is exported: the grab
     gives the user something to review straight away, while the export pass
-    re-runs against the requests that exist by then.
+    re-runs against the requests that exist by then. Either way it maps files only
+    to the requests whoever grabbed the release could map them to.
     """
 
     def __init__(
@@ -31,11 +34,13 @@ class ReleaseAutoMapper:
         repository: ReleaseRepository,
         file_matcher: ReleaseFileMatcher,
         request_repository: MediaRequestRepository,
+        grabber_scopes: GrabberScopes,
         logger: Logger | None = None,
     ) -> None:
         self._repository = repository
         self._file_matcher = file_matcher
         self._request_repository = request_repository
+        self._grabber_scopes = grabber_scopes
         self._logger = logger or get_logger(LogComponent.USECASE_AUTO_MAPPING)
 
     async def apply(self, release: ReleaseRecord) -> list[ReleaseRequestSnapshot]:
@@ -45,7 +50,7 @@ class ReleaseAutoMapper:
         repeatedly over the lifetime of a release.
         """
 
-        updates, candidates = await self.suggest(release)
+        updates, candidates = await self.suggest(release, await self._grabber_scopes.of(release))
         if updates:
             await self._repository.update_file_mappings(release.id, updates)
             self._log_auto_mapped(release, updates)
@@ -65,7 +70,7 @@ class ReleaseAutoMapper:
         if not scoped:
             return 0
 
-        updates, _ = await self.suggest(release)
+        updates, _ = await self.suggest(release, await self._grabber_scopes.of(release))
         updates = [update for update in updates if update.file_id in scoped]
         if not updates:
             return 0
@@ -102,8 +107,13 @@ class ReleaseAutoMapper:
     async def suggest(
         self,
         release: ReleaseRecord,
+        scope: RequestScope,
     ) -> tuple[list[FileMappingUpdateData], list[ReleaseRequestSnapshot]]:
         """Work out the mappings and the requests considered, storing neither.
+
+        Only requests within ``scope`` are mapped to. The ones the release already
+        serves are returned all the same: files can have been mapped to them by
+        somebody whose scope is wider.
 
         The matcher writes each mapping onto the file record as it goes, so the
         records handed in come back carrying the proposals. Callers that only
@@ -111,8 +121,13 @@ class ReleaseAutoMapper:
         fresh set on every read, so anything loaded for this call qualifies.
         """
 
-        candidates = await self.candidate_requests(release)
-        return self._file_matcher.autocomplete(release.files, candidates), candidates
+        candidates = [
+            request
+            for request in await self.candidate_requests(release)
+            if request in release.requests or scope.permits(request.owner_user_id)
+        ]
+        mappable = [request for request in candidates if scope.permits(request.owner_user_id)]
+        return self._file_matcher.autocomplete(release.files, mappable), candidates
 
     async def candidate_requests(self, release: ReleaseRecord) -> list[ReleaseRequestSnapshot]:
         """Return the requests a release's files may map to.
@@ -187,6 +202,7 @@ class ReleaseAutoMapper:
             season_number=record.season_number,
             radarr_movie_id=record.radarr_movie_id,
             year=record.year,
+            owner_user_id=record.owner_user_id,
             alternate_titles=_alternate_titles(record),
         )
 

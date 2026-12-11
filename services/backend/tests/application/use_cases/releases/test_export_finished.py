@@ -30,6 +30,7 @@ from src.application.use_cases.requests.state import ArrCompletion
 from src.application.utility.file_matcher import ReleaseFileMatcher
 from src.domain.enums import MediaRequestStatus, MediaType, ReleaseStatus
 from tests.builders import stub_radarr, stub_recompute_state
+from tests.fakes import NO_GRABBERS
 
 SERIES_ID = 42
 DOWNLOAD_DIR = "/media/downloads"
@@ -279,6 +280,7 @@ def build_use_case(
         radarr=stub_radarr(),
         request_repository=request_repository,  # type: ignore[arg-type]
         recompute_state=recompute_state,  # type: ignore[arg-type]
+        grabber_scopes=NO_GRABBERS,
     )
     return use_case, repository, sonarr, recompute_state
 
@@ -291,6 +293,7 @@ def build_auto_mapper(
         repository=repository,  # type: ignore[arg-type]
         file_matcher=ReleaseFileMatcher(),
         request_repository=request_repository,  # type: ignore[arg-type]
+        grabber_scopes=NO_GRABBERS,
     )
 
 
@@ -417,6 +420,7 @@ async def test_release_stays_unexported_when_the_download_directory_is_unknown()
         radarr=stub_radarr(),
         request_repository=request_repository,  # type: ignore[arg-type]
         recompute_state=stub_recompute_state(),
+        grabber_scopes=NO_GRABBERS,
     )
 
     result = await use_case.execute()
@@ -442,6 +446,7 @@ async def test_a_release_that_keeps_failing_to_export_is_failed_at_the_cap() -> 
         radarr=stub_radarr(),
         request_repository=request_repository,  # type: ignore[arg-type]
         recompute_state=stub_recompute_state(),
+        grabber_scopes=NO_GRABBERS,
     )
 
     await use_case.execute()
@@ -466,6 +471,7 @@ def build_unimportable_use_case(
         radarr=stub_radarr(),
         request_repository=request_repository,  # type: ignore[arg-type]
         recompute_state=stub_recompute_state(),
+        grabber_scopes=NO_GRABBERS,
     )
     return use_case, repository
 

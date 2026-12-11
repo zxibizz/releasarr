@@ -30,6 +30,7 @@ from src.application.utility.file_matcher import ReleaseFileMatcher
 from src.domain.enums import MediaType, ReleaseStatus, RequestWarningCode
 from tests.builders import stub_media_request_repository, stub_recompute_state
 from tests.fakes import (
+    NO_GRABBERS,
     UnusedIndexerDirectoryCalls,
     UnusedReleaseDownloadCalls,
     UnusedReleaseRepositoryCalls,
@@ -285,6 +286,7 @@ def build_regrapper(
             repository=repository,
             file_matcher=ReleaseFileMatcher(),
             request_repository=stub_media_request_repository(),
+            grabber_scopes=NO_GRABBERS,
         ),
         warning_repository=warnings,
         recompute_state=stub_recompute_state(),

@@ -29,6 +29,7 @@ from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.grab import ReleaseGrabFinalizer, to_release_files
 from src.application.use_cases.releases.mappers import queued_download_to_async_operation
 from src.application.use_cases.releases.replace_existing import ExistingReleaseReplacer
+from src.application.use_cases.releases.torrent_removal import adds_torrent
 from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.magnet import parse_magnet
@@ -146,6 +147,11 @@ class QueueReleaseDownloadUseCase:
                 command.scope, parse_magnet(magnet_link).info_hash
             )
             try:
+                torrent_added = await adds_torrent(
+                    parse_magnet(magnet_link).info_hash,
+                    repository=self._repository,
+                    download_service=self._download_service,
+                )
                 queued = await self._download_service.queue_download(
                     request_id,
                     command.release_id,
@@ -171,6 +177,8 @@ class QueueReleaseDownloadUseCase:
                         # again, and its own name is the tracker's title - not
                         # what the tracker's search was asked for.
                         search_query=(candidate.query or "").strip() or None,
+                        grabbed_by_user_id=command.user_id,
+                        torrent_added=torrent_added,
                     )
                 )
             except ValueError as exc:

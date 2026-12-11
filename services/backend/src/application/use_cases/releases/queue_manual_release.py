@@ -22,6 +22,7 @@ from src.application.use_cases.releases.exceptions import (
 from src.application.use_cases.releases.grab import ReleaseGrabFinalizer, to_release_files
 from src.application.use_cases.releases.mappers import queued_download_to_async_operation
 from src.application.use_cases.releases.replace_existing import ExistingReleaseReplacer
+from src.application.use_cases.releases.torrent_removal import adds_torrent
 from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.magnet import parse_magnet
@@ -106,6 +107,11 @@ class QueueManualReleaseUseCase:
             )
 
         try:
+            torrent_added = await adds_torrent(
+                release_id,
+                repository=self._repository,
+                download_service=self._download_service,
+            )
             queued = await self._download_service.queue_download(
                 command.request_id,
                 release_id,
@@ -125,6 +131,8 @@ class QueueManualReleaseUseCase:
                     source=MANUAL_SOURCE,
                     quality="",
                     files=files,
+                    grabbed_by_user_id=command.user_id,
+                    torrent_added=torrent_added,
                 )
             )
         except ValueError as exc:

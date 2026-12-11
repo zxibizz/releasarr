@@ -28,8 +28,10 @@ from src.application.interfaces.releases import (
 )
 from src.application.interfaces.sonarr import ManualImportFile, SeriesDetails, SonarrService
 from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
+from src.application.use_cases.releases.mapping_rights import GrabberScopes, may_map
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.use_cases.requests.state import ArrCompletion, season_completion
+from src.application.utility.torrent import is_safe_path
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaType, ReleaseStatus
 
@@ -113,6 +115,7 @@ class ExportFinishedReleasesUseCase:
         radarr: RadarrService,
         request_repository: MediaRequestRepository,
         recompute_state: RecomputeRequestStateUseCase,
+        grabber_scopes: GrabberScopes,
         logger: Logger | None = None,
     ) -> None:
         self._repository = repository
@@ -122,6 +125,9 @@ class ExportFinishedReleasesUseCase:
         self._download_service = download_service
         self._request_repository = request_repository
         self._recompute_state = recompute_state
+        self._grabber_scopes = grabber_scopes
+        # Told once: a release with nothing else to import comes up on every run.
+        self._files_left_out: set[tuple[str, str]] = set()
         self._logger = logger or get_logger(LogComponent.USECASE_EXPORT)
 
     async def execute(self) -> ExportFinishedResult:
@@ -161,6 +167,7 @@ class ExportFinishedReleasesUseCase:
         # 1. Fill any mapping gaps the grab left behind
         candidates = await self._auto_mapper.apply(release)
         requests_map = {request.id: request for request in candidates}
+        await self._leave_out_barred_files(release, requests_map)
 
         # 2. Resolve where the download client put the payload. Sonarr and Radarr
         # read the files off the same filesystem, so they need absolute paths.
@@ -202,6 +209,46 @@ class ExportFinishedReleasesUseCase:
             export_failures_count=0,
         )
         await self._record_exports(candidates, imported)
+
+    async def _leave_out_barred_files(
+        self,
+        release: ReleaseRecord,
+        requests_map: dict[str, ReleaseRequestSnapshot],
+    ) -> None:
+        """Drop the files this export must not hand over, from this run's copy.
+
+        An import replaces what the library holds, so whatever let a mapping
+        through - a request reassigned since, say - it is made sure here that
+        whoever grabbed the release could have mapped the file themselves, unless
+        somebody who may change any request did. Nor may a torrent name a file
+        outside of where it was downloaded to.
+        """
+
+        scope = await self._grabber_scopes.of(release)
+        kept: list[ReleaseFileRecord] = []
+        for file in release.files:
+            request = self._linked_request(file, requests_map)
+            if request is None or file.mapping is None:
+                kept.append(file)
+                continue
+            if not is_safe_path(file.path):
+                reason = "its path leads out of the download directory"
+            elif not (file.mapped_freely or may_map(scope, request, file.mapping)):
+                reason = "whoever grabbed the release may not map it there; mapping it again may"
+            else:
+                kept.append(file)
+                continue
+            if (release.id, file.id) in self._files_left_out:
+                continue
+            self._files_left_out.add((release.id, file.id))
+            self._logger.warning(
+                f"Left a file out of the import: {reason}",
+                request_id=request.id,
+                release_id=release.id,
+                release_name=release.name,
+                file_path=file.path,
+            )
+        release.files = kept
 
     async def _settle_unimportable(
         self,

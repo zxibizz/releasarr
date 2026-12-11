@@ -153,6 +153,9 @@ class StubSearchService:
 class FailingDownloadService:
     is_configured = True
 
+    async def has_torrent(self, info_hash: str) -> bool:
+        return False
+
     async def queue_download(
         self,
         request_id: str,

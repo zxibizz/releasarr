@@ -357,7 +357,7 @@ async def test_suggest_file_mappings_returns_proposals(api_client: AsyncClient) 
     )
 
     class FakeSuggest:
-        async def execute(self, release_id):
+        async def execute(self, release_id, scope):
             return [suggestion]
 
     with override_dependency(_suggest_mappings_use_case, FakeSuggest()):
@@ -386,7 +386,7 @@ async def test_suggest_file_mappings_returns_proposals(api_client: AsyncClient) 
 @pytest.mark.asyncio
 async def test_suggest_file_mappings_unknown_release_returns_404(api_client: AsyncClient) -> None:
     class FakeSuggest:
-        async def execute(self, release_id):
+        async def execute(self, release_id, scope):
             raise ReleaseNotFoundError("rel-1")
 
     with override_dependency(_suggest_mappings_use_case, FakeSuggest()):

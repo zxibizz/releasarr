@@ -105,8 +105,8 @@ class RecordingDownloads(InMemoryReleaseDownloadService):
         self.calls.append(("queue", request_id, release_id))
         return await super().queue_download(request_id, release_id, magnet_link, torrent_bytes)
 
-    async def delete_download(self, release_id: str) -> None:
-        self.calls.append(("delete", release_id))
+    async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
+        self.calls.append(("delete" if delete_files else "delete, keeping files", release_id))
 
 
 class RecordingLifecycle(InMemoryReleaseLifecycleService):
@@ -268,8 +268,10 @@ async def add_release(
     seasons: tuple[int, ...] = (1,),
     *,
     of: str | None = None,
+    by: str | None = None,
+    torrent_added: bool | None = True,
 ) -> None:
-    """A release, for the torrent ``of`` another one when named."""
+    """A release, for the torrent ``of`` another one when named, grabbed ``by`` a user."""
 
     await container.repositories.releases.create_release(
         data=CreateReleaseData(
@@ -279,6 +281,8 @@ async def add_release(
             name=release_id,
             source="Indexer",
             quality="1080p",
+            grabbed_by_user_id=by,
+            torrent_added=torrent_added,
             files=[
                 ReleaseFileRecord(
                     id=f"{release_id}-file" if season == 1 else f"{release_id}-file-{season}",
@@ -357,7 +361,8 @@ async def world(db_manager: DBManager, api_client: AsyncClient, tmp_path: Path) 
     for season, (request_id, owner) in enumerate(REQUESTS.items(), start=1):
         await add_request(container, request_id, owner, season)
     for release_id, request_ids in RELEASES.items():
-        await add_release(container, release_id, request_ids)
+        owner = REQUESTS[request_ids[0]]
+        await add_release(container, release_id, request_ids, by=owner or "admin")
 
     overrides: dict[Any, Any] = {
         module._get_container: lambda: container for module in (discover, releases, requests)
@@ -465,11 +470,13 @@ async def test_nothing_is_downloaded_for_a_request_that_does_not_exist(
 # --- Every route naming a release -------------------------------------------
 
 
-def _mapping(release_id: str, request_id: str | None) -> dict[str, Any]:
+def _mapping(
+    release_id: str, request_id: str | None, *, season: int = 1, mapping_type: str = "series"
+) -> dict[str, Any]:
     mapping = request_id and {
-        "mapping_type": "series",
+        "mapping_type": mapping_type,
         "request_id": request_id,
-        "season": 1,
+        "season": season,
         "episode": 1,
     }
     return {"files": [{"file_id": f"{release_id}-file", "request_mapping": mapping}]}
@@ -677,14 +684,24 @@ async def test_files_are_not_mapped_to_a_request_out_of_reach(world: World, targ
 
 @pytest.mark.asyncio
 async def test_mapping_a_pack_again_keeps_the_requests_it_already_serves(world: World) -> None:
-    response = await world.call(
-        "alice",
-        "PUT",
-        f"/releases/{encoded('rel-pack')}/files/mapping",
-        _mapping("rel-pack", "req-nobody"),
-    )
+    """The form sends every mapping back, whoever made it."""
 
-    assert response.status_code < 300, response.text
+    path = f"/releases/{encoded('rel-pack')}/files/mapping"
+    body = _mapping("rel-pack", "req-nobody", season=3)
+    refused = await world.call("alice", "PUT", path, body)
+    assert (refused.status_code, refused.json()["code"]) == (404, "request_not_found")
+    assert (await world.call("admin", "PUT", path, body)).status_code == 200
+
+    response = await world.call("alice", "PUT", path, body)
+
+    assert response.status_code == 200, response.text
+    record = await world.container.repositories.releases.get_release("rel-pack")
+    assert record is not None
+    (file,) = record.files
+    assert file.mapping is not None
+    assert (file.mapping.request_id, file.mapping.season) == ("req-nobody", 3)
+    # Still the admin's, which is what lets it be imported.
+    assert file.mapped_freely
 
 
 @pytest.mark.asyncio
@@ -694,7 +711,9 @@ async def test_replacing_a_pack_for_one_season_leaves_the_rest_of_it_mappable(
     """The season's files leave the pack with it, rather than block the whole form."""
 
     pack = f"/releases/{encoded('rel-seasons')}"
-    await add_release(world.container, "rel-seasons", ["req-alice", "req-nobody"], seasons=(1, 3))
+    await add_release(
+        world.container, "rel-seasons", ["req-alice", "req-nobody"], seasons=(1, 3), by="alice"
+    )
 
     def mapped(**seasons: int) -> dict[str, Any]:
         return {
@@ -713,7 +732,7 @@ async def test_replacing_a_pack_for_one_season_leaves_the_rest_of_it_mappable(
         }
 
     both = mapped(req_alice=1, req_nobody=3)
-    assert (await world.call("alice", "PUT", f"{pack}/files/mapping", both)).status_code == 200
+    assert (await world.call("admin", "PUT", f"{pack}/files/mapping", both)).status_code == 200
     replaced = await world.call(
         "admin",
         "POST",
@@ -1209,7 +1228,7 @@ async def test_asking_for_a_title_nobody_owns_gives_no_rights_to_it(
 
     await world.set_status("req-nobody", status)
     # What mapping a season pack bob grabbed leaves behind.
-    await add_release(world.container, "rel-bobs-pack", ["req-bob", "req-nobody"])
+    await add_release(world.container, "rel-bobs-pack", ["req-bob", "req-nobody"], by="bob")
 
     for asked in (False, True):
         if asked:

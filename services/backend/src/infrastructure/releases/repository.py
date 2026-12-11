@@ -101,6 +101,8 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 info_url=data.info_url,
                 published_at=data.published_at,
                 search_query=data.search_query,
+                grabbed_by_user_id=data.grabbed_by_user_id,
+                torrent_added=data.torrent_added,
             )
             release_model.requests = []
             session.add(release_model)
@@ -245,6 +247,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                     file.mapped_request_title = mapping.request_title
                     file.season = mapping.season
                     file.episode = mapping.episode
+                    file.mapped_freely = update.mapped_freely
 
                     if mapping.request_id and mapping.request_id not in {
                         req.id for req in release.requests
@@ -411,6 +414,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
         file.mapped_request_title = None
         file.season = None
         file.episode = None
+        file.mapped_freely = False
 
     async def _load_requests(
         self,
@@ -481,6 +485,8 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             published_at=as_utc(release.published_at),
             search_query=release.search_query or None,
             missing_since=as_utc(release.missing_since),
+            grabbed_by_user_id=release.grabbed_by_user_id,
+            torrent_added=release.torrent_added,
         )
 
     def _to_file_record(self, file: models.ReleaseFile) -> ReleaseFileRecord:
@@ -511,6 +517,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             path=file.path,
             mapping=mapping,
             ignored=file.ignored,
+            mapped_freely=file.mapped_freely,
             last_import=last_import,
         )
 

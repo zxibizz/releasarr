@@ -32,6 +32,7 @@ from src.application.use_cases.releases.refresh_request_releases import (
     RefreshRequestReleasesUseCase,
 )
 from src.application.use_cases.releases.regrab import ReleaseRegrapper
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 from src.domain.enums import ReleaseStatus
 from tests.builders import stub_auto_mapper, stub_recompute_state, stub_warning_repository
@@ -283,6 +284,9 @@ def build_harness(
         download_service=download,
         search_service=search,
         regrapper=regrapper,
+        access=RequestAccess(
+            requests=request_repository, releases=repository, downloads=download
+        ),
         recompute_state=recompute,
     )
 
@@ -372,6 +376,7 @@ async def test_a_finished_release_is_downloaded_again_when_its_hash_moved() -> N
             RELEASE_ID,
             {
                 "info_hash": "NEWHASH",
+                "torrent_added": True,
                 "export_failures_count": 0,
                 "last_exported_info_hash": None,
                 "missing_since": None,

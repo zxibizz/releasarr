@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from src.application.interfaces.arr import ArrImportEvent, ArrQualityProfile, ArrRootFolder
 from src.application.interfaces.indexers import (
@@ -70,6 +70,7 @@ from src.application.interfaces.sync_jobs import (
 )
 from src.application.interfaces.tmdb import TmdbMovieMetadata, TmdbSearchResult
 from src.application.interfaces.tvdb import TvdbSearchResult, TvdbSeriesMetadata
+from src.application.use_cases.releases.mapping_rights import GrabberScopes
 from src.application.utility.sentinels import UNSET
 from src.domain.enums import (
     IndexerEventType,
@@ -82,6 +83,9 @@ from src.domain.enums import (
     SyncJobStatus,
     SyncJobTrigger,
 )
+
+# For releases nobody in particular grabbed, which need no user to be looked up.
+NO_GRABBERS = GrabberScopes(cast(Any, None))
 
 
 class UnusedRecomputeStateCalls:
@@ -337,16 +341,16 @@ class UnusedReleaseDownloadCalls:
     async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
         raise NotImplementedError
 
-    async def get_torrent_state(self, info_hash: str) -> ReleaseTorrentState | None:
-        raise NotImplementedError
-
-    async def get_download_directory(self, info_hash: str) -> str | None:
     async def has_torrent(self, info_hash: str) -> bool:
         return False
 
     async def torrents_sharing_files(self, info_hash: str) -> list[SharingTorrent]:
         return []
 
+    async def get_torrent_state(self, info_hash: str) -> ReleaseTorrentState | None:
+        raise NotImplementedError
+
+    async def get_download_directory(self, info_hash: str) -> str | None:
         raise NotImplementedError
 
 
@@ -1014,12 +1018,12 @@ class InMemoryReleaseDownloadService(ReleaseDownloadService):
     # Torrents the stand-in client knows about, keyed by upper-cased info hash.
     # A hash missing from here is one the client has never seen.
     torrents: dict[str, ReleaseTorrentState] = field(default_factory=dict)
+    # Other torrents with files of one's, keyed the same.
+    sharing: dict[str, list[SharingTorrent]] = field(default_factory=dict)
 
     async def queue_download(
         self,
         request_id: str,
-    # Other torrents with files of one's, keyed the same.
-    sharing: dict[str, list[SharingTorrent]] = field(default_factory=dict)
         release_id: str,
         magnet_link: str,
         torrent_bytes: bytes | None = None,
@@ -1069,6 +1073,7 @@ class InMemoryReleaseDownloadService(ReleaseDownloadService):
 
 
 __all__ = [
+    "NO_GRABBERS",
     "FakeMediaRequestRepository",
     "FakeRadarrService",
     "FakeSonarrService",

@@ -9,6 +9,7 @@ from src.application.use_cases.releases.commands import CreateReleaseCommand
 from src.application.use_cases.releases.dto import ReleaseDTO
 from src.application.use_cases.releases.exceptions import ReleaseConflictError
 from src.application.use_cases.releases.mappers import record_to_dto
+from src.application.use_cases.releases.torrent_removal import is_known_torrent
 from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.magnet import parse_magnet
@@ -50,6 +51,10 @@ class CreateReleaseUseCase:
             id=release_id,
             source=command.source or "",
             quality=command.quality or "",
+            grabbed_by_user_id=command.user_id,
+            # Registering a release queues nothing, so a torrent that turns up in
+            # the client for it was added by something else.
+            torrent_added=await is_known_torrent(magnet.info_hash, repository=self._repository),
         )
         record = await self._repository.create_release(data)
 

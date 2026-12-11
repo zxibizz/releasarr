@@ -59,6 +59,8 @@ class ReleaseFileRecord:
     mapping: ReleaseFileMapping | None
     ignored: bool = False
     last_import: ReleaseFileImport | None = None
+    # Whether the mapping was saved by somebody who may change any request.
+    mapped_freely: bool = False
 
 
 @dataclass(slots=True)
@@ -120,6 +122,9 @@ class ReleaseRecord:
     # some trackers is not what it can match at all.
     search_query: str | None = None
     missing_since: datetime | None = None
+    # None for a release from before either was recorded.
+    grabbed_by_user_id: str | None = None
+    torrent_added: bool | None = None
 
 
 @dataclass(slots=True)
@@ -136,6 +141,10 @@ class CreateReleaseData:
     info_url: str | None = None
     published_at: datetime | None = None
     search_query: str | None = None
+    # Whoever grabs the release, the service key's principal included.
+    grabbed_by_user_id: str | None = None
+    # Whether releasarr put the torrent in the client, rather than finding it there.
+    torrent_added: bool | None = None
 
 
 @dataclass(slots=True)
@@ -149,6 +158,8 @@ class FileMappingUpdateData:
     # took earlier - an export run can hold one for minutes - so a human may have
     # ruled the file out since, and a default of False would quietly overrule them.
     ignored: bool | None = None
+    # See ``ReleaseFileRecord.mapped_freely``.
+    mapped_freely: bool = False
 
 
 @dataclass(slots=True)
@@ -249,6 +260,14 @@ class ReleaseTorrentState:
     completed_at: datetime | None
 
 
+@dataclass(slots=True, frozen=True)
+class SharingTorrent:
+    """A torrent in the download client that has files of another's."""
+
+    info_hash: str
+    tags: frozenset[str]
+
+
 class ReleaseRepository(Protocol):
     """Persistence operations for releases."""
 
@@ -260,14 +279,6 @@ class ReleaseRepository(Protocol):
         status: ReleaseStatus | None,
         request_id: str | None,
         owner_user_id: str | None = None,
-@dataclass(slots=True, frozen=True)
-class SharingTorrent:
-    """A torrent in the download client that has files of another's."""
-
-    info_hash: str
-    tags: frozenset[str]
-
-
     ) -> tuple[list[ReleaseRecord], int]:
         """Return paginated releases matching the provided filters.
 
@@ -502,6 +513,6 @@ __all__ = [
     "ReleaseSearchService",
     "ReleaseSearchUnavailableError",
     "ReleaseTorrentState",
+    "SharingTorrent",
     "TorrentFetchError",
 ]
-    "SharingTorrent",

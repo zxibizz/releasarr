@@ -36,7 +36,7 @@ from tests.builders import (
     stub_request_access,
     stub_warning_repository,
 )
-from tests.fakes import UnusedReleaseDownloadCalls, UnusedReleaseRepositoryCalls
+from tests.fakes import NO_GRABBERS, UnusedReleaseDownloadCalls, UnusedReleaseRepositoryCalls
 
 REQUEST_ID = "req-1"
 MAGNET = "magnet:?xt=urn:btih:abc123def4567890abc123def4567890abc123de&dn=Show.S01.1080p"
@@ -259,7 +259,7 @@ async def test_uploaded_torrent_files_are_mapped_on_arrival(season_pack: bytes) 
         repository,
         FakeDownloadService(),
         auto_mapper=ReleaseAutoMapper(
-            repository, ReleaseFileMatcher(), stub_media_request_repository()
+            repository, ReleaseFileMatcher(), stub_media_request_repository(), NO_GRABBERS
         ),
     )
 

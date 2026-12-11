@@ -280,6 +280,15 @@ class Release(Base):
     # instead of arriving at one tracker as a burst. Stamped for a release the
     # sweep only skipped, or it would keep hold of its slot for ever.
     regrab_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who grabbed the release, which decides whose requests its files may be mapped
+    # to and imported for. Not a foreign key: the service key has no user row, and
+    # forgetting a deleted user would read as a release grabbed by nobody in
+    # particular, which is one from before this was recorded.
+    grabbed_by_user_id: Mapped[str | None] = mapped_column(String(64))
+    # Whether releasarr put the torrent in the client, rather than finding it
+    # there, and so may delete it along with its files. NULL is a release from
+    # before this was recorded, and reads as yes.
+    torrent_added: Mapped[bool | None] = mapped_column(Boolean)
 
     requests: Mapped[list[MediaRequest]] = relationship(
         "MediaRequest",
@@ -330,6 +339,11 @@ class ReleaseFile(Base):
     # mapping cannot say this on its own: automapping reads it as a gap and fills
     # it on the next pass, which is the export that every save queues.
     ignored: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    # Whether the mapping was saved by somebody who may change any request, and so
+    # may go to one that whoever grabbed the release could not map it to.
+    mapped_freely: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )
     # The latest import of this file: the Sonarr episode or Radarr movie it went

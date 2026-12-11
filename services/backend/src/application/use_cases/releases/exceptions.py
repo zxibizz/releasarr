@@ -86,11 +86,25 @@ class SharedReleaseError(RuntimeError):
         self.release_id = release_id
 
 
+class MappingNotAllowedError(PermissionError):
+    """Raised when a file is to be mapped to something its request is not for.
+
+    The import goes by the mapping, so it would replace what the library holds for
+    a season somebody else asked for, or nobody.
+    """
+
+    def __init__(self, release_id: str, file_id: str):
+        super().__init__("A file can only be mapped to the season or movie its request is for")
+        self.release_id = release_id
+        self.file_id = file_id
+        self.details = {"file_id": file_id}
+
+
 class TorrentTakenError(RuntimeError):
-    """Raised when a torrent already backs a release the caller may not change."""
+    """Raised when a torrent is downloading already, and not for the caller to change."""
 
     def __init__(self, info_hash: str):
-        message = f"Torrent '{info_hash}' already belongs to a release you may not change"
+        message = f"Torrent '{info_hash}' is in use already, and not yours to change"
         super().__init__(message)
         self.info_hash = info_hash
 
@@ -154,6 +168,7 @@ class QbittorrentNotConfiguredError(RuntimeError):
 
 __all__ = [
     "ExistingReleasesDecisionRequiredError",
+    "MappingNotAllowedError",
     "QbittorrentNotConfiguredError",
     "ReleaseActionNotAllowedError",
     "ReleaseConflictError",

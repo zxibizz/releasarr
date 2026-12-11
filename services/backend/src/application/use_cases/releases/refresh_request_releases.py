@@ -18,10 +18,14 @@ from src.application.interfaces.request_warnings import RequestWarningRepository
 from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredError
 from src.application.use_cases.releases.commands import RefreshRequestReleasesCommand
 from src.application.use_cases.releases.dto import ReleaseRefreshDTO
-from src.application.use_cases.releases.exceptions import QbittorrentNotConfiguredError
+from src.application.use_cases.releases.exceptions import (
+    QbittorrentNotConfiguredError,
+    SharedReleaseError,
+)
 from src.application.use_cases.releases.mappers import record_to_dto
 from src.application.use_cases.releases.regrab import ReleaseRegrapper, is_regrabbable
 from src.application.use_cases.releases.warnings import rows_to_release_warnings
+from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.core.logging import get_logger
@@ -52,6 +56,7 @@ class RefreshRequestReleasesUseCase:
         download_service: ReleaseDownloadService,
         search_service: ReleaseSearchService,
         regrapper: ReleaseRegrapper,
+        access: RequestAccess,
         recompute_state: RecomputeRequestStateUseCase,
         logger: Logger | None = None,
     ) -> None:
@@ -61,6 +66,7 @@ class RefreshRequestReleasesUseCase:
         self._download_service = download_service
         self._search_service = search_service
         self._regrapper = regrapper
+        self._access = access
         self._recompute_state = recompute_state
         self._logger = logger or get_logger(LogComponent.USECASE_REFRESH_RELEASES)
 
@@ -77,7 +83,15 @@ class RefreshRequestReleasesUseCase:
 
         releases = await self._release_repository.get_releases_for_requests([command.request_id])
 
-        regrabbed = await self._regrab_finished(command.request_id, releases)
+        # A re-grab replaces the torrent, which is as much a change to a release as
+        # deleting it. What cannot be changed still has its progress read below.
+        changeable = [
+            release for release in releases if await self._access.may_change(command.scope, release)
+        ]
+        if releases and not changeable:
+            raise SharedReleaseError(releases[0].id)
+
+        regrabbed = await self._regrab_finished(command.request_id, changeable)
         if regrabbed:
             # A re-grab rewrote those releases' hashes and put them back in flight,
             # so the status pass has to read the rows as they are now: asking about

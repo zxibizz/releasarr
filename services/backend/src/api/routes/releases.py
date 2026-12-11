@@ -20,6 +20,7 @@ from src.api.dependencies.access import (
 from src.api.errors import api_error
 from src.api.paths import API_PREFIX
 from src.api.responses import error_responses
+from src.application.interfaces.releases import ReleaseFileMapping
 from src.application.use_cases.auth import Principal
 from src.application.use_cases.releases.commands import (
     CreateReleaseCommand,
@@ -195,6 +196,7 @@ CREATE_RELEASE_RESPONSES = error_responses(
             "A release with the same identifier already exists, or the torrent is taken."
         ),
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
+        status.HTTP_503_SERVICE_UNAVAILABLE: _QBITTORRENT_NOT_CONFIGURED,
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
 )
@@ -239,7 +241,10 @@ RESUME_RELEASE_RESPONSES = error_responses(
 UPDATE_MAPPINGS_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request payload.",
-        status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
+        status.HTTP_403_FORBIDDEN: (
+            "Another user's request shares the release or its torrent, or a file may not be "
+            "mapped as asked."
+        ),
         status.HTTP_404_NOT_FOUND: "Release, file or request not found.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
@@ -317,6 +322,7 @@ MANUAL_RELEASE_RESPONSES = error_responses(
 
 REFRESH_RELEASES_RESPONSES = error_responses(
     {
+        status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
         status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_503_SERVICE_UNAVAILABLE: ("Prowlarr or qBittorrent is not configured."),
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
@@ -604,6 +610,7 @@ async def create_release(
     command = CreateReleaseCommand(
         magnet_link=payload.magnet_link,
         request_ids=list(payload.request_ids),
+        user_id=principal.user.id,
         scope=scope,
     )
     try:
@@ -624,19 +631,9 @@ async def create_release(
 async def suggest_file_mappings(
     release_id: ReleaseIdParam,
     principal: Principal = Depends(require_user),
-    access: RequestAccess = Depends(get_request_access),
     suggest_use_case: SuggestReleaseFileMappingsUseCase = Depends(_suggest_mappings_use_case),
 ) -> ReleaseFileMappingSuggestions:
-    suggestions = await suggest_use_case.execute(decode_release_id(release_id))
-    if principal.scope.is_restricted:
-        # The automapper offers a pack's files to every season's request, whoever
-        # it belongs to, and the caller could only save the ones they may map to.
-        mappable = await access.mappable_requests(
-            principal.scope,
-            decode_release_id(release_id),
-            [item.request_mapping.request_id or "" for item in suggestions],
-        )
-        suggestions = [item for item in suggestions if item.request_mapping.request_id in mappable]
+    suggestions = await suggest_use_case.execute(decode_release_id(release_id), principal.scope)
     return ReleaseFileMappingSuggestions(
         files=[
             ReleaseFileMappingSuggestion(
@@ -727,9 +724,20 @@ async def update_file_mappings(
     update_use_case: UpdateReleaseFileMappingsUseCase = Depends(_update_mappings_use_case),
 ) -> SuccessResponse:
     command = _build_update_command(decode_release_id(release_id), payload)
+    command.freely = not principal.change_scope.is_restricted
     if principal.change_scope.is_restricted:
-        targets = {file.file_id: file.request_id for file in command.files if file.request_id}
-        kept = await access.require_mapping(principal.change_scope, command.release_id, targets)
+        mappings = {
+            file.file_id: ReleaseFileMapping(
+                mapping_type=MediaType(file.mapping_type),
+                request_id=file.request_id,
+                request_title=file.request_title,
+                season=file.season,
+                episode=file.episode,
+            )
+            for file in command.files
+            if file.mapping_type
+        }
+        kept = await access.require_mapping(principal.change_scope, command.release_id, mappings)
         command.files = [file for file in command.files if file.file_id not in kept]
     try:
         await update_use_case.execute(command)
@@ -804,6 +812,7 @@ async def queue_manual_release(
         request_id=request_id,
         magnet_link=payload.magnet_link,
         torrent_file_base64=payload.torrent_file_base64,
+        user_id=principal.user.id,
         scope=principal.change_scope,
         existing_releases=_existing_releases_action(payload.existing_releases),
     )

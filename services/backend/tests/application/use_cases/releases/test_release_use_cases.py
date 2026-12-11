@@ -84,6 +84,7 @@ from tests.builders import (
     stub_warning_repository,
 )
 from tests.fakes import (
+    NO_GRABBERS,
     UnusedIndexerDirectoryCalls,
     UnusedReleaseDownloadCalls,
     UnusedReleaseRepositoryCalls,
@@ -1309,7 +1310,7 @@ async def test_queue_release_download_maps_files_on_grab(monkeypatch) -> None:
         download_service,
         search_service,
         auto_mapper=ReleaseAutoMapper(
-            repository, ReleaseFileMatcher(), stub_media_request_repository()
+            repository, ReleaseFileMatcher(), stub_media_request_repository(), NO_GRABBERS
         ),
     )
     command = QueueReleaseDownloadCommand(

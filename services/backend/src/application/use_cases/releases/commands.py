@@ -25,6 +25,8 @@ class CreateReleaseCommand:
     id: str | None = None
     source: str | None = None
     quality: str | None = None
+    # Whoever registers it; see ``CreateReleaseData.grabbed_by_user_id``.
+    user_id: str | None = None
     # What the caller may change: a torrent somebody else is already
     # downloading cannot be registered a second time as the caller's own.
     scope: RequestScope = field(default_factory=RequestScope.unrestricted)
@@ -45,6 +47,8 @@ class FileMappingCommand:
 class UpdateFileMappingsCommand:
     release_id: str
     files: list[FileMappingCommand]
+    # Whether whoever saves the mappings may change any request.
+    freely: bool = False
 
 
 @dataclass(slots=True)
@@ -81,6 +85,8 @@ class QueueManualReleaseCommand:
     request_id: str
     magnet_link: str | None = None
     torrent_file_base64: str | None = None
+    # Whoever grabs it; see ``CreateReleaseData.grabbed_by_user_id``.
+    user_id: str | None = None
     scope: RequestScope = field(default_factory=RequestScope.unrestricted)
     existing_releases: ExistingReleasesAction | None = None
 

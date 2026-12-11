@@ -70,6 +70,7 @@ class UpdateReleaseFileMappingsUseCase:
                     file_id=file_command.file_id,
                     mapping=mapping,
                     ignored=file_command.ignored,
+                    mapped_freely=command.freely,
                 )
             )
 

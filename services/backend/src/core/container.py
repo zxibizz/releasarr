@@ -60,6 +60,7 @@ from src.application.use_cases.releases.download_search_torrent import (
 from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.get_release import GetReleaseUseCase
 from src.application.use_cases.releases.list_releases import ListReleasesUseCase
+from src.application.use_cases.releases.mapping_rights import GrabberScopes
 from src.application.use_cases.releases.pause_release import PauseReleaseUseCase
 from src.application.use_cases.releases.queue_manual_release import (
     QueueManualReleaseUseCase,
@@ -541,6 +542,7 @@ class MediaRequestUseCases:
         return RequestAccess(
             requests=self._container.repositories.media_requests,
             releases=self._container.repositories.releases,
+            downloads=self._container.services.release_download,
         )
 
     @cached_property
@@ -793,7 +795,12 @@ class ReleaseUseCases:
             repository=self._container.repositories.releases,
             file_matcher=ReleaseFileMatcher(),
             request_repository=self._container.repositories.media_requests,
+            grabber_scopes=self.grabber_scopes,
         )
+
+    @cached_property
+    def grabber_scopes(self) -> GrabberScopes:
+        return GrabberScopes(self._container.repositories.users)
 
     @cached_property
     def warning_evaluator(self) -> ReleaseWarningEvaluator:
@@ -854,6 +861,7 @@ class ReleaseUseCases:
             download_service=self._container.services.release_download,
             request_repository=self._container.repositories.media_requests,
             recompute_state=self._container.use_cases.media_requests.recompute_state,
+            grabber_scopes=self.grabber_scopes,
         )
 
     @cached_property
@@ -901,6 +909,7 @@ class ReleaseUseCases:
             download_service=self._container.services.release_download,
             search_service=self._container.services.release_search,
             regrapper=self.regrapper,
+            access=self._container.use_cases.media_requests.access,
             recompute_state=self._container.use_cases.media_requests.recompute_state,
         )
 

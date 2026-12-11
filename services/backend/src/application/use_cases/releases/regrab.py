@@ -35,6 +35,7 @@ from src.application.use_cases.indexers.list_indexers import derive_health
 from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.exceptions import ReleaseRegrabRejectedError
 from src.application.use_cases.releases.grab import to_release_files
+from src.application.use_cases.releases.torrent_removal import adds_torrent
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.torrent import parse_torrent
 from src.application.utility.torrent_files import reconcile_release_files
@@ -296,6 +297,9 @@ class ReleaseRegrapper:
                 await self._refuse_missing_files(release, reconciliation.missing)
             await self._write_files_missing_warning(release, missing_files=None)
 
+        torrent_added = await adds_torrent(
+            new_hash, repository=self._repository, download_service=self._download_service
+        )
         await self._download_service.queue_download(
             request_id=request_ids[0],
             release_id=release.id,
@@ -307,6 +311,7 @@ class ReleaseRegrapper:
         await self._repository.update_release(
             release.id,
             info_hash=new_hash.upper(),
+            torrent_added=torrent_added,
             export_failures_count=0,
             last_exported_info_hash=None,  # Reset export
             # A stamp from the previous hash must not follow the replacement.

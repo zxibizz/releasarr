@@ -41,6 +41,7 @@ from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredE
 from src.application.use_cases.releases.exceptions import (
     ExistingReleasesDecisionRequiredError,
     QbittorrentNotConfiguredError,
+    MappingNotAllowedError,
     ReleaseActionNotAllowedError,
     ReleaseConflictError,
     ReleaseDownloadConflictError,
@@ -95,6 +96,7 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
         "release_found_for_another_request",
     ),
     TorrentTakenError: (status.HTTP_409_CONFLICT, "torrent_taken"),
+    MappingNotAllowedError: (status.HTTP_403_FORBIDDEN, "mapping_not_allowed"),
     # Not the 404 of a release out of sight: the caller sees this one, they only
     # may not change it.
     SharedReleaseError: (status.HTTP_403_FORBIDDEN, "release_shared"),
