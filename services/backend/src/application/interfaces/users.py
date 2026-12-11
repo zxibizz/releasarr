@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from src.application.utility.sentinels import UNSET, _Unset
@@ -93,6 +93,26 @@ class UserRepository(Protocol):
 
     async def update_user(self, user_id: str, data: UpdateUserData) -> UserRecord | None:
         """Apply a partial update to an existing user."""
+
+    async def record_failed_login(
+        self, user_id: str, *, at: datetime, lockout: timedelta, max_attempts: int
+    ) -> UserRecord | None:
+        """Count a failed login, locking the account at ``max_attempts`` of them.
+
+        One statement, so that attempts made at the same time all count: reading
+        the counter and writing it back would let each of them write the same
+        number. Returns the updated user, or None for an account that is locked
+        already (or gone), which nothing is counted against.
+        """
+
+    async def record_login(
+        self, user_id: str, *, at: datetime, password_hash: str | None = None
+    ) -> UserRecord | None:
+        """Clear the failed logins, and store a rehashed password if there is one.
+
+        Returns None, changing nothing, for an account that is locked (or gone):
+        the lockout may have started while the password was being checked.
+        """
 
     async def delete_user(self, user_id: str) -> bool:
         """Remove a user. Returns False if it did not exist."""

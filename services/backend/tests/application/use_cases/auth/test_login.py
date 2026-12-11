@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import create_autospec
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.application.interfaces.users import CreateUserData
 from src.application.use_cases.auth.commands import LoginCommand
 from src.application.use_cases.auth.exceptions import (
     AccountLockedError,
@@ -17,8 +24,11 @@ from src.application.use_cases.auth.session_issuer import SessionIssuer
 from src.application.use_cases.users.commands import CreateUserCommand
 from src.application.use_cases.users.manage_users import CreateUserUseCase
 from src.application.utility.secret_tokens import hash_token
+from src.db import Base
+from src.db.session import DBManager
 from src.infrastructure.auth.access_tokens import JwtAccessTokenCodec
 from src.infrastructure.auth.password_hasher import Argon2PasswordHasher
+from src.infrastructure.users import SqlAlchemyUserRepository
 from tests.application.use_cases.auth.fakes import (
     InMemoryRefreshTokenRepository,
     InMemoryUserRepository,
@@ -226,3 +236,97 @@ async def test_a_login_clears_the_failures_before_it() -> None:
         None,
         None,
     )
+
+
+class _PlainHasher:
+    """Checks a password instantly, so that only the storage decides the order."""
+
+    def verify_and_update(self, password: str, password_hash: str) -> tuple[bool, str | None]:
+        return password == password_hash, None
+
+    def verify_dummy(self, password: str) -> None:
+        pass
+
+
+@pytest.fixture()
+async def stored_users(tmp_path: Path) -> AsyncIterator[SqlAlchemyUserRepository]:
+    """Users in a database file: an in-memory one has a single connection to share."""
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    users = SqlAlchemyUserRepository(
+        db=DBManager(async_sessionmaker(engine, expire_on_commit=False))
+    )
+    await users.create_user(CreateUserData(id="bob", username="bob", password_hash="right"))
+    try:
+        yield users
+    finally:
+        await engine.dispose()
+
+
+def _stored_login(users: Any) -> LoginUseCase:
+    issuer = create_autospec(SessionIssuer, instance=True)
+    return LoginUseCase(
+        users=users,
+        password_hasher=_PlainHasher(),
+        session_issuer=issuer,
+        max_failed_logins=10,
+        lockout_seconds=900,
+    )
+
+
+@pytest.mark.asyncio
+async def test_wrong_passwords_tried_at_the_same_time_all_count(
+    stored_users: SqlAlchemyUserRepository,
+) -> None:
+    use_case = _stored_login(stored_users)
+
+    async def attempts(count: int) -> Counter[str]:
+        results = await asyncio.gather(
+            *(
+                use_case.execute(LoginCommand(username="bob", password="wrong"))
+                for _ in range(count)
+            ),
+            return_exceptions=True,
+        )
+        return Counter(type(result).__name__ for result in results)
+
+    assert await attempts(7) == {"InvalidCredentialsError": 7}
+    user = await stored_users.get_user("bob")
+    assert user is not None and (user.failed_login_attempts, user.locked_until) == (7, None)
+
+    # Only as many of the rest are told their password was wrong as are left.
+    assert await attempts(20) == {"InvalidCredentialsError": 3, "AccountLockedError": 17}
+    user = await stored_users.get_user("bob")
+    assert user is not None and user.failed_login_attempts == 10
+    assert user.locked_until is not None
+
+
+@pytest.mark.parametrize("password", ["right", "wrong"])
+@pytest.mark.asyncio
+async def test_an_attempt_the_lockout_overtook_is_refused_without_an_answer(
+    stored_users: SqlAlchemyUserRepository, password: str
+) -> None:
+    """It read the account before the lockout, and checked the password during it."""
+
+    before = await stored_users.get_by_username("bob")
+    for _ in range(10):
+        await stored_users.record_failed_login(
+            "bob", at=datetime.now(UTC), lockout=timedelta(minutes=15), max_attempts=10
+        )
+    locked = await stored_users.get_user("bob")
+
+    class _SlowToNotice:
+        async def get_by_username(self, username: str) -> Any:
+            return before
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(stored_users, name)
+
+    with pytest.raises(AccountLockedError):
+        await _stored_login(_SlowToNotice()).execute(
+            LoginCommand(username="bob", password=password)
+        )
+
+    assert await stored_users.get_user("bob") == locked

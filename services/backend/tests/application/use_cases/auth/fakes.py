@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import fields
+from datetime import datetime, timedelta
 
 from src.application.interfaces.auth import RefreshTokenRecord, ServiceApiKeyRecord
 from src.application.interfaces.users import CreateUserData, UpdateUserData, UserRecord
@@ -60,6 +61,32 @@ class InMemoryUserRepository:
             value = getattr(data, field.name)
             if value is not UNSET:
                 setattr(user, field.name, value)
+        return user
+
+    async def record_failed_login(
+        self, user_id: str, *, at: datetime, lockout: timedelta, max_attempts: int
+    ) -> UserRecord | None:
+        user = self.users.get(user_id)
+        if user is None or (user.locked_until is not None and user.locked_until > at):
+            return None
+        if user.failed_logins_since is not None and user.failed_logins_since > at - lockout:
+            user.failed_login_attempts += 1
+        else:
+            user.failed_login_attempts, user.failed_logins_since = 1, at
+        if user.failed_login_attempts >= max_attempts:
+            user.locked_until = at + lockout
+        return user
+
+    async def record_login(
+        self, user_id: str, *, at: datetime, password_hash: str | None = None
+    ) -> UserRecord | None:
+        user = self.users.get(user_id)
+        if user is None or (user.locked_until is not None and user.locked_until > at):
+            return None
+        user.failed_login_attempts, user.failed_logins_since = 0, None
+        user.locked_until, user.last_login_at = None, at
+        if password_hash is not None:
+            user.password_hash = password_hash
         return user
 
     async def delete_user(self, user_id: str) -> bool:

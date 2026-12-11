@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
+from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, literal, or_, select, update
 
 from src.application.interfaces.users import (
     CreateUserData,
@@ -80,6 +82,55 @@ class SqlAlchemyUserRepository(BaseSqlAlchemyRepository, UserRepository):
             await session.flush()
             await session.refresh(user)
             return self._to_record(user)
+
+    async def record_failed_login(
+        self, user_id: str, *, at: datetime, lockout: timedelta, max_attempts: int
+    ) -> UserRecord | None:
+        user = models.User
+        now = literal(at, user.locked_until.type)
+        # The right-hand sides all read the row as it was before the update.
+        counting = user.failed_logins_since > literal(at - lockout, user.locked_until.type)
+        attempts = case((counting, user.failed_login_attempts + 1), else_=1)
+        return await self._update_unlocked(
+            user_id,
+            at,
+            {
+                "failed_login_attempts": attempts,
+                "failed_logins_since": case((counting, user.failed_logins_since), else_=now),
+                "locked_until": case(
+                    (attempts >= max_attempts, literal(at + lockout, user.locked_until.type)),
+                    else_=user.locked_until,
+                ),
+            },
+        )
+
+    async def record_login(
+        self, user_id: str, *, at: datetime, password_hash: str | None = None
+    ) -> UserRecord | None:
+        values: dict[str, Any] = {
+            "failed_login_attempts": 0,
+            "failed_logins_since": None,
+            "locked_until": None,
+            "last_login_at": at,
+        }
+        if password_hash is not None:
+            values["password_hash"] = password_hash
+        return await self._update_unlocked(user_id, at, values)
+
+    async def _update_unlocked(
+        self, user_id: str, at: datetime, values: dict[str, Any]
+    ) -> UserRecord | None:
+        user = models.User
+        stmt = (
+            update(user)
+            .where(user.id == user_id, or_(user.locked_until.is_(None), user.locked_until <= at))
+            .values(values)
+            .returning(user)
+            .execution_options(synchronize_session=False)
+        )
+        async with self.db.transaction() as session:
+            updated = (await session.execute(stmt)).scalar_one_or_none()
+            return self._to_record(updated) if updated is not None else None
 
     async def delete_user(self, user_id: str) -> bool:
         async with self.db.transaction() as session:
