@@ -108,6 +108,7 @@ class SqlAlchemyUserRepository(BaseSqlAlchemyRepository, UserRepository):
             last_login_at=as_utc(user.last_login_at),
             created_at=as_utc(user.created_at),
             updated_at=as_utc(user.updated_at),
+            failed_logins_since=as_utc(user.failed_logins_since),
         )
 
 

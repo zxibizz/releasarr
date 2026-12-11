@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from src.application.interfaces.auth import PasswordHasher
@@ -21,7 +22,14 @@ _logger = get_logger(LogComponent.USECASE_AUTH)
 
 
 class LoginUseCase:
-    """Verify credentials, track failed attempts, and issue a session on success."""
+    """Verify credentials, track failed attempts, and issue a session on success.
+
+    An account locks for ``lockout_seconds`` after ``max_failed_logins`` failures
+    inside a window of the same length, which runs from the first of them. The
+    count ends with its window: anyone can fail against any username, so one
+    that only a successful login cleared would let a stranger's single attempt
+    lock the owner out again the moment each lockout ended.
+    """
 
     def __init__(
         self,
@@ -31,12 +39,14 @@ class LoginUseCase:
         session_issuer: SessionIssuer,
         max_failed_logins: int,
         lockout_seconds: int,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._users = users
         self._password_hasher = password_hasher
         self._session_issuer = session_issuer
         self._max_failed_logins = max_failed_logins
-        self._lockout_seconds = lockout_seconds
+        self._lockout = timedelta(seconds=lockout_seconds)
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     async def execute(self, command: LoginCommand) -> IssuedSessionDTO:
         user = await self._users.get_by_username(command.username)
@@ -46,7 +56,7 @@ class LoginUseCase:
             self._password_hasher.verify_dummy(command.password)
             raise InvalidCredentialsError()
 
-        now = datetime.now(UTC)
+        now = self._clock()
         if user.locked_until is not None and user.locked_until > now:
             raise AccountLockedError(int((user.locked_until - now).total_seconds()))
 
@@ -54,13 +64,18 @@ class LoginUseCase:
             command.password, user.password_hash
         )
         if not matched:
-            await self._record_failed_login(user)
+            await self._record_failed_login(user, now)
             raise InvalidCredentialsError()
 
         if not user.is_active:
             raise InactiveUserError()
 
-        update = UpdateUserData(failed_login_attempts=0, locked_until=None, last_login_at=now)
+        update = UpdateUserData(
+            failed_login_attempts=0,
+            failed_logins_since=None,
+            locked_until=None,
+            last_login_at=now,
+        )
         if new_hash is not None:
             update.password_hash = new_hash
         updated = await self._users.update_user(user.id, update)
@@ -69,11 +84,15 @@ class LoginUseCase:
         _logger.info("User logged in", username=user.username)
         return await self._session_issuer.issue(updated, remember_me=command.remember_me)
 
-    async def _record_failed_login(self, user: UserRecord) -> None:
-        attempts = user.failed_login_attempts + 1
-        update = UpdateUserData(failed_login_attempts=attempts)
+    async def _record_failed_login(self, user: UserRecord, now: datetime) -> None:
+        since = user.failed_logins_since
+        if since is not None and now - since < self._lockout:
+            attempts = user.failed_login_attempts + 1
+        else:
+            since, attempts = now, 1
+        update = UpdateUserData(failed_login_attempts=attempts, failed_logins_since=since)
         if attempts >= self._max_failed_logins:
-            update.locked_until = datetime.now(UTC) + timedelta(seconds=self._lockout_seconds)
+            update.locked_until = now + self._lockout
             _logger.warning(
                 "Account locked after repeated failed logins",
                 username=user.username,

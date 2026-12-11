@@ -30,6 +30,7 @@ class UserRecord:
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    failed_logins_since: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -67,6 +68,7 @@ class UpdateUserData:
     can_access_logs: bool | _Unset = UNSET
     allowed_root_folders: list[str] | _Unset = UNSET
     failed_login_attempts: int | _Unset = UNSET
+    failed_logins_since: datetime | _Unset | None = UNSET
     locked_until: datetime | _Unset | None = UNSET
     last_login_at: datetime | _Unset | None = UNSET
 
