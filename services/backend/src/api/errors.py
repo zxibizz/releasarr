@@ -53,6 +53,7 @@ from src.application.use_cases.releases.exceptions import (
 from src.application.use_cases.requests.exceptions import (
     EmptyUpdatePayloadError,
     MediaRequestNotFoundError,
+    SeasonNumberTakenError,
 )
 from src.application.use_cases.settings.exceptions import (
     EmptySettingsUpdateError,
@@ -78,6 +79,7 @@ _logger = get_logger(LogComponent.API_ERROR)
 # Maps a domain exception type to the (status code, error code) it should emit.
 DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
     MediaRequestNotFoundError: (status.HTTP_404_NOT_FOUND, "request_not_found"),
+    SeasonNumberTakenError: (status.HTTP_409_CONFLICT, "season_number_taken"),
     EmptyUpdatePayloadError: (status.HTTP_400_BAD_REQUEST, "empty_update"),
     ReleaseNotFoundError: (status.HTTP_404_NOT_FOUND, "release_not_found"),
     ReleaseFileNotFoundError: (status.HTTP_404_NOT_FOUND, "release_file_not_found"),

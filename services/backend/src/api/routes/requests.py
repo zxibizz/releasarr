@@ -165,6 +165,7 @@ UPDATE_REQUEST_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Malformed request body.",
         status.HTTP_404_NOT_FOUND: "Request not found.",
+        status.HTTP_409_CONFLICT: "The series already has a request for that season.",
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for at least one field.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }

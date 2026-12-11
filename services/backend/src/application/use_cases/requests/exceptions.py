@@ -19,4 +19,12 @@ class EmptyUpdatePayloadError(ValueError):
         super().__init__("No fields supplied for update")
 
 
-__all__ = ["EmptyUpdatePayloadError", "MediaRequestNotFoundError"]
+class SeasonNumberTakenError(RuntimeError):
+    """Raised when a request is moved to a season that has a request already."""
+
+    def __init__(self, season_number: int):
+        super().__init__(f"Season {season_number} of this series already has a request")
+        self.season_number = season_number
+
+
+__all__ = ["EmptyUpdatePayloadError", "MediaRequestNotFoundError", "SeasonNumberTakenError"]

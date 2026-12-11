@@ -12,6 +12,7 @@ from src.application.use_cases.requests.dto import MediaRequestDTO
 from src.application.use_cases.requests.exceptions import (
     EmptyUpdatePayloadError,
     MediaRequestNotFoundError,
+    SeasonNumberTakenError,
 )
 from src.application.use_cases.requests.mappers import record_to_dto
 
@@ -25,6 +26,9 @@ class UpdateMediaRequestUseCase:
     async def execute(self, request_id: str, command: UpdateMediaRequestCommand) -> MediaRequestDTO:
         if command.is_empty():
             raise EmptyUpdatePayloadError()
+
+        if command.season_number is not UNSET and command.season_number is not None:
+            await self._require_free_season(request_id, command.season_number)
 
         data = UpdateMediaRequestData()
 
@@ -62,6 +66,16 @@ class UpdateMediaRequestUseCase:
             raise MediaRequestNotFoundError(request_id)
 
         return record_to_dto(record)
+
+    async def _require_free_season(self, request_id: str, season_number: int) -> None:
+        record = await self._repository.get_request(request_id)
+        if record is None or record.sonarr_series_id is None:
+            return
+        taken_by = await self._repository.find_by_sonarr(
+            sonarr_series_id=record.sonarr_series_id, season_number=season_number
+        )
+        if taken_by is not None and taken_by.id != request_id:
+            raise SeasonNumberTakenError(season_number)
 
     def _normalise_genres(self, genres: list[str] | None) -> list[str]:
         if genres is None:
