@@ -11,6 +11,7 @@ from src.application.utility.magnet import parse_magnet
 from src.application.utility.torrent import (
     TorrentFileInfo,
     decode_torrent_base64,
+    is_safe_path,
     parse_torrent,
 )
 
@@ -60,3 +61,27 @@ def test_parse_torrent_reads_magnet_and_files(torrent_bytes: bytes) -> None:
 def test_parse_torrent_rejects_data_that_is_not_a_torrent() -> None:
     with pytest.raises(ValueError):
         parse_torrent(b"this is not bencoded")
+
+
+@pytest.mark.parametrize(
+    "path", ["a.mkv", "Show/a.mkv", "Show/..a.mkv", "Show/a..mkv", "Show//a.mkv", "Show/./a.mkv"]
+)
+def test_a_path_inside_of_the_download_is_safe(path: str) -> None:
+    assert is_safe_path(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/tv/a.mkv",
+        "../a.mkv",
+        "Show/../../a.mkv",
+        "Show/..",
+        "..",
+        "Show\\..\\..\\a.mkv",
+        "\\\\nas\\a",
+        "",
+    ],
+)
+def test_a_path_out_of_the_download_is_not_safe(path: str) -> None:
+    assert not is_safe_path(path)

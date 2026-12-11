@@ -51,14 +51,22 @@ def parse_magnet(magnet_link: str) -> MagnetInfo:
     if parsed.scheme != "magnet":
         raise ValueError("magnet_link must be a magnet URI")
 
-    params = parse_qs(parsed.query)
-    info_hash: str | None = None
-    for value in params.get("xt", []):
-        if value.startswith("urn:btih:"):
-            info_hash = _normalise_info_hash(value.split(":")[-1])
-            break
-    if info_hash is None:
+    # A "#" is part of the link, not where it ends: the client reads past it.
+    params = parse_qs(parsed.query + ("#" + parsed.fragment if parsed.fragment else ""))
+    # ``xt.1`` and so on name further ones. Which of several the client would take
+    # is not for us to guess: it is the one checked here that has to be downloaded.
+    topics = {
+        value.lower()
+        for key, values in params.items()
+        if key.lower().split(".")[0] == "xt"
+        for value in values
+    }
+    if len(topics) > 1:
+        raise ValueError("magnet_link must name a single torrent")
+    topic = next(iter(topics), "")
+    if not topic.startswith("urn:btih:"):
         raise ValueError("magnet_link missing info hash")
+    info_hash = _normalise_info_hash(topic.removeprefix("urn:btih:"))
 
     dn_values = params.get("dn", [])
     display_name = unquote(dn_values[0]) if dn_values else ""

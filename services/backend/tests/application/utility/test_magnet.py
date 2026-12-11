@@ -56,3 +56,49 @@ def test_a_second_link_is_not_smuggled_in_on_a_line_of_its_own(line_break: str) 
         parse_magnet(
             f"magnet:?xt=urn:btih:{HEX_HASH}&dn=a{line_break}https://example.org/b.torrent"
         )
+
+
+OTHER_HASH = HEX_HASH[::-1]
+
+
+@pytest.mark.parametrize(
+    "further",
+    [
+        f"&xt=urn:btih:{OTHER_HASH}",
+        f"&xt.1=urn:btih:{OTHER_HASH}",
+        f"&xt.2=urn:btih:{OTHER_HASH}",
+        f"&XT=urn:btih:{OTHER_HASH}",
+        f"&dn=a#&xt=urn:btih:{OTHER_HASH}",
+        # The v2 hash names a torrent as well, and not necessarily the same one.
+        f"&xt=urn:btmh:1220{HEX_HASH}{HEX_HASH[:24]}",
+        "&xt=urn:ed2k:31D6CFE0D16AE931B73C59D7E0C089C0",
+    ],
+)
+@pytest.mark.parametrize("first", [True, False])
+def test_a_link_naming_several_torrents_is_refused(further: str, first: bool) -> None:
+    """Which one the client would take is not the one looked at here."""
+
+    ours = f"&xt=urn:btih:{HEX_HASH}"
+    topics = ours + further if first else further + ours
+
+    with pytest.raises(ValueError):
+        parse_magnet("magnet:?" + topics.removeprefix("&"))
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        f"&xt=urn:btih:{HEX_HASH.lower()}",
+        "&dn=Show #1&tr=http://tracker/?xt",
+        "&tr=http%3A%2F%2Ftracker%2Fann%3Fxt%3Durn%3Abtih%3A" + OTHER_HASH,
+        "&x.pe=127.0.0.1:1&ws=http://example.org/a",
+    ],
+)
+def test_a_link_naming_one_torrent_is_read(rest: str) -> None:
+    assert parse_magnet(f"magnet:?xt=urn:btih:{HEX_HASH}{rest}").info_hash == HEX_HASH
+
+
+@pytest.mark.parametrize("topic", ["urn:btmh:1220", "btih:", "urn:sha1:"])
+def test_a_link_naming_no_torrent_by_a_hash_is_refused(topic: str) -> None:
+    with pytest.raises(ValueError):
+        parse_magnet(f"magnet:?xt={topic}{HEX_HASH}")

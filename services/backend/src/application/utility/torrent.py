@@ -26,6 +26,17 @@ class TorrentInfo:
     files: list[TorrentFileInfo]
 
 
+def is_safe_path(path: str) -> bool:
+    """Whether a torrent's file path stays inside the directory it is downloaded to.
+
+    A torrent names its files itself, and the paths are handed to Sonarr and
+    Radarr to import from, which can read more than the downloads.
+    """
+
+    parts = path.replace("\\", "/").split("/")
+    return parts[0] != "" and ".." not in parts
+
+
 def decode_torrent_base64(value: str) -> bytes:
     """Decode a base64-encoded torrent payload.
 
@@ -56,7 +67,8 @@ def parse_torrent(data: bytes) -> TorrentInfo:
     """Parse raw torrent metadata into its magnet link, name and file list.
 
     Raises:
-        ValueError: if the data is not a readable torrent or carries no info hash.
+        ValueError: if the data is not a readable torrent, carries no info hash or
+            names a file outside of the directory it is downloaded to.
     """
 
     try:
@@ -71,7 +83,15 @@ def parse_torrent(data: bytes) -> TorrentInfo:
     files = [
         TorrentFileInfo(name=file.name, size_bytes=file.length) for file in torrent.files or []
     ]
+    if not all(is_safe_path(file.name) for file in files):
+        raise ValueError("torrent file names a file outside of its own directory")
     return TorrentInfo(magnet_link=magnet_link, name=torrent.name or "", files=files)
 
 
-__all__ = ["TorrentFileInfo", "TorrentInfo", "decode_torrent_base64", "parse_torrent"]
+__all__ = [
+    "TorrentFileInfo",
+    "TorrentInfo",
+    "decode_torrent_base64",
+    "is_safe_path",
+    "parse_torrent",
+]
