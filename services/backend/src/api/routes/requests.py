@@ -191,7 +191,7 @@ SEASONS_RESPONSES = error_responses(
 UPDATE_SEASONS_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "The series has no such season.",
-        status.HTTP_403_FORBIDDEN: "A season left out is one somebody else requested.",
+        status.HTTP_403_FORBIDDEN: "A season left out is not one the caller requested.",
         status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: _UNMANAGEABLE_SEASONS,
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
@@ -212,7 +212,10 @@ LIBRARY_FOLDER_RESPONSES = error_responses(
 MOVE_LIBRARY_FOLDER_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Not a configured, reachable root folder.",
-        status.HTTP_403_FORBIDDEN: "The caller may not use the current or the new root folder.",
+        status.HTTP_403_FORBIDDEN: (
+            "The caller may not use the current or the new root folder, or the series has a "
+            "request they may not change."
+        ),
         status.HTTP_404_NOT_FOUND: "Request not found.",
         status.HTTP_409_CONFLICT: _NOT_IN_LIBRARY,
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
@@ -474,6 +477,7 @@ async def move_request_library_folder(
     command = MoveLibraryFolderCommand(
         root_folder_path=payload.root_folder_path,
         allowed_root_folders=allowed_root_folders(principal.user),
+        scope=principal.change_scope,
     )
     return _library_folder_to_schema(await move_use_case.execute(request_id, command))
 

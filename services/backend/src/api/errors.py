@@ -36,12 +36,13 @@ from src.application.use_cases.discover.exceptions import (
     SeasonSelectionError,
     SeasonsRequestedByOthersError,
     SeasonsUnmanageableError,
+    SharedSeriesError,
 )
 from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredError
 from src.application.use_cases.releases.exceptions import (
     ExistingReleasesDecisionRequiredError,
-    QbittorrentNotConfiguredError,
     MappingNotAllowedError,
+    QbittorrentNotConfiguredError,
     ReleaseActionNotAllowedError,
     ReleaseConflictError,
     ReleaseDownloadConflictError,
@@ -82,10 +83,10 @@ _logger = get_logger(LogComponent.API_ERROR)
 # Maps a domain exception type to the (status code, error code) it should emit.
 DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
     MediaRequestNotFoundError: (status.HTTP_404_NOT_FOUND, "request_not_found"),
-    SeasonNumberTakenError: (status.HTTP_409_CONFLICT, "season_number_taken"),
-    EmptyUpdatePayloadError: (status.HTTP_400_BAD_REQUEST, "empty_update"),
     # A season requested at the same moment, of the two that could not both be.
     DuplicateMediaRequestError: (status.HTTP_409_CONFLICT, "season_number_taken"),
+    SeasonNumberTakenError: (status.HTTP_409_CONFLICT, "season_number_taken"),
+    EmptyUpdatePayloadError: (status.HTTP_400_BAD_REQUEST, "empty_update"),
     ReleaseNotFoundError: (status.HTTP_404_NOT_FOUND, "release_not_found"),
     ReleaseFileNotFoundError: (status.HTTP_404_NOT_FOUND, "release_file_not_found"),
     ReleaseActionNotAllowedError: (status.HTTP_409_CONFLICT, "release_action_conflict"),
@@ -95,8 +96,8 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
         status.HTTP_409_CONFLICT,
         "release_found_for_another_request",
     ),
-    TorrentTakenError: (status.HTTP_409_CONFLICT, "torrent_taken"),
     MappingNotAllowedError: (status.HTTP_403_FORBIDDEN, "mapping_not_allowed"),
+    TorrentTakenError: (status.HTTP_409_CONFLICT, "torrent_taken"),
     # Not the 404 of a release out of sight: the caller sees this one, they only
     # may not change it.
     SharedReleaseError: (status.HTTP_403_FORBIDDEN, "release_shared"),
@@ -121,6 +122,7 @@ DOMAIN_ERROR_MAP: dict[type[Exception], tuple[int, str]] = {
         status.HTTP_403_FORBIDDEN,
         "seasons_requested_by_others",
     ),
+    SharedSeriesError: (status.HTTP_403_FORBIDDEN, "series_shared"),
     SeasonsUnmanageableError: (status.HTTP_409_CONFLICT, "seasons_unmanageable"),
     LibraryFolderUnavailableError: (status.HTTP_409_CONFLICT, "library_folder_unavailable"),
     IndexerNotFoundError: (status.HTTP_404_NOT_FOUND, "indexer_not_found"),

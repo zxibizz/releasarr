@@ -28,6 +28,7 @@ from src.api.routes.requests import (
     _get_update_use_case,
 )
 from src.application.use_cases.auth import Principal
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.discover import (
     DisallowedRootFolderError,
     GetLibraryFolderUseCase,
@@ -76,7 +77,7 @@ from src.domain.enums import (
 )
 from tests.builders import stub_release_repository
 from tests.conftest import TEST_ADMIN_USER
-from tests.fakes import FakeMediaRequestRepository, make_record
+from tests.fakes import FakeMediaRequestRepository, InMemoryReleaseDownloadService, make_record
 
 API_KEY_HEADER: dict[str, str] = {}
 
@@ -621,6 +622,7 @@ def make_access(*, owner_user_id: str) -> RequestAccess:
     return RequestAccess(
         requests=FakeMediaRequestRepository({"req-1": record}),
         releases=stub_release_repository(),
+        downloads=InMemoryReleaseDownloadService(),
     )
 
 
@@ -684,7 +686,9 @@ async def test_moving_carries_a_restricted_callers_folders(api_client: AsyncClie
     assert response.status_code == status.HTTP_200_OK
     assert use_case.commands == [
         MoveLibraryFolderCommand(
-            root_folder_path="/Media/TV Shows/", allowed_root_folders=["/Media/TV Shows/"]
+            root_folder_path="/Media/TV Shows/",
+            allowed_root_folders=["/Media/TV Shows/"],
+            scope=RequestScope.owned_by("user-1"),
         )
     ]
 

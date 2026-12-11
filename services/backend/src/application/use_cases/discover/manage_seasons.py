@@ -17,6 +17,7 @@ from src.application.use_cases.discover.exceptions import (
     SeasonsUnmanageableError,
 )
 from src.application.use_cases.discover.request_state import requested_seasons_by_series
+from src.application.use_cases.discover.series_requests import has_requests_of_others
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 from src.application.use_cases.requests.sync_sonarr import SyncSonarrMediaRequestsUseCase
 from src.application.use_cases.requests.withdrawal import (
@@ -171,11 +172,18 @@ class UpdateRequestSeasonsUseCase:
         removed = sorted(monitored_now - desired)
         await self._guard_removed(removed, requested, command.scope)
 
+        # The seasons still to come are everybody's, so whether Sonarr monitors
+        # them is left as it is by a caller who is not the only one asking.
+        monitor_new_seasons = (
+            None
+            if await has_requests_of_others(self._repository, series_id, command.scope)
+            else command.monitor_new_seasons
+        )
         await self._sonarr.apply_season_monitoring(
             series_id,
             monitor=added,
             unmonitor=removed,
-            monitor_new_seasons=command.monitor_new_seasons,
+            monitor_new_seasons=monitor_new_seasons,
         )
 
         if added:
@@ -199,7 +207,7 @@ class UpdateRequestSeasonsUseCase:
             added=added,
             removed=removed,
             deleted_requests=dropped,
-            monitor_new_seasons=command.monitor_new_seasons,
+            monitor_new_seasons=monitor_new_seasons,
         )
 
         # Asked once the requests are gone, so that a series one of them still
@@ -226,19 +234,24 @@ class UpdateRequestSeasonsUseCase:
     async def _guard_removed(
         self, removed: list[int], requested: dict[int, str], scope: RequestScope
     ) -> None:
-        """Refuse a selection that would take somebody else's request away.
+        """Refuse a selection that would take a season away that is not the caller's.
 
         Refused whole, before Sonarr is written to: sparing just the request
         would not save it, since the sync deletes one whose season is no longer
-        monitored.
+        monitored. A season with no request yet is somebody's all the same: it
+        is monitored, and the next sync makes a request of it.
         """
 
+        if not scope.is_restricted:
+            return
         others = []
         for season in removed:
-            if season not in requested:
-                continue
-            request = await self._repository.get_request(requested[season])
-            if request is not None and not scope.permits(request.owner_user_id):
+            request = (
+                await self._repository.get_request(requested[season])
+                if season in requested
+                else None
+            )
+            if request is None or not scope.permits(request.owner_user_id):
                 others.append(season)
         if others:
             raise SeasonsRequestedByOthersError(others)

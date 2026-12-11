@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from loguru._logger import Logger
 
@@ -10,12 +10,15 @@ from src.application.interfaces.arr import ArrRootFolder
 from src.application.interfaces.media_requests import MediaRequestRepository
 from src.application.interfaces.radarr import RadarrService
 from src.application.interfaces.sonarr import SonarrService
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.discover.dto import LibraryFolderDTO
 from src.application.use_cases.discover.exceptions import (
     DisallowedRootFolderError,
     InvalidRootFolderError,
     LibraryFolderUnavailableError,
+    SharedSeriesError,
 )
+from src.application.use_cases.discover.series_requests import has_requests_of_others
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaType
@@ -28,6 +31,8 @@ class MoveLibraryFolderCommand:
     root_folder_path: str
     # None means the caller is unrestricted; see allowed_root_folders().
     allowed_root_folders: list[str] | None = None
+    # What the caller may change: a series moves with every season it has.
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
 
 
 def _normalise(path: str) -> str:
@@ -53,6 +58,16 @@ def _configured_root(path: str | None, folders: list[ArrRootFolder]) -> str | No
         ):
             best = folder.path
     return best
+
+
+def root_folder_of(
+    path: str | None, reported_root: str | None, folders: list[ArrRootFolder]
+) -> str | None:
+    """Which root folder a series or movie is in, going by what the *arr says of it."""
+
+    return (
+        _configured_root(reported_root, folders) or _configured_root(path, folders) or reported_root
+    )
 
 
 class _LibraryFolderBase:
@@ -106,9 +121,7 @@ class _LibraryFolderBase:
         return LibraryFolderDTO(
             media_type=media_type,
             path=path,
-            root_folder_path=_configured_root(reported_root, folders)
-            or _configured_root(path, folders)
-            or reported_root,
+            root_folder_path=root_folder_of(path, reported_root, folders),
         )
 
 
@@ -133,7 +146,8 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
 
     A restricted caller has to be allowed both folders. The destination for the
     obvious reason, and the source because moving a title out of a library they
-    may not add to is taking it away from whoever that library is for.
+    may not add to is taking it away from whoever that library is for. Nor may
+    they move a series that has requests besides their own.
     """
 
     def __init__(
@@ -151,6 +165,10 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
 
     async def execute(self, request_id: str, command: MoveLibraryFolderCommand) -> LibraryFolderDTO:
         media_type, library_id = await self._resolve(request_id)
+        if media_type == MediaType.SERIES and await has_requests_of_others(
+            self._repository, library_id, command.scope
+        ):
+            raise SharedSeriesError
         folders = await self._root_folders(media_type)
 
         target = next(
@@ -198,4 +216,5 @@ __all__ = [
     "GetLibraryFolderUseCase",
     "MoveLibraryFolderCommand",
     "MoveLibraryFolderUseCase",
+    "root_folder_of",
 ]

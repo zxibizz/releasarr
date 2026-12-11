@@ -100,7 +100,9 @@ ROOT_FOLDERS_RESPONSES = error_responses(
 ADD_REQUEST_RESPONSES = error_responses(
     {
         status.HTTP_400_BAD_REQUEST: "Invalid root folder, season selection or quality profile.",
+        status.HTTP_403_FORBIDDEN: "The caller may not use the root folder.",
         status.HTTP_404_NOT_FOUND: "No media matches the provider id.",
+        status.HTTP_409_CONFLICT: "The movie was requested at the same moment.",
         status.HTTP_422_UNPROCESSABLE_CONTENT: "Validation failed for the provided fields.",
         status.HTTP_502_BAD_GATEWAY: _UPSTREAM_ERROR,
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,

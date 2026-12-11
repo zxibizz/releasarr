@@ -6,7 +6,10 @@ from dataclasses import dataclass, field
 
 from loguru._logger import Logger
 
-from src.application.interfaces.media_requests import MediaRequestRepository
+from src.application.interfaces.media_requests import (
+    MediaRequestRepository,
+    UpdateMediaRequestData,
+)
 from src.application.interfaces.radarr import RadarrService
 from src.application.interfaces.sonarr import SeriesDetails, SonarrService
 from src.application.use_cases.auth.permissions import RequestScope
@@ -18,12 +21,14 @@ from src.application.use_cases.discover.exceptions import (
     NoQualityProfileError,
     SeasonSelectionError,
 )
+from src.application.use_cases.discover.library_folder import root_folder_of
+from src.application.use_cases.discover.series_requests import has_requests_of_others
 from src.application.use_cases.requests.mappers import record_to_dto
 from src.application.use_cases.requests.repeat_request import repeat_refusal
 from src.application.use_cases.requests.sync_radarr import SyncRadarrMediaRequestsUseCase
 from src.application.use_cases.requests.sync_sonarr import SyncSonarrMediaRequestsUseCase
 from src.core.logging import get_logger
-from src.domain.enums import LogComponent, MediaType
+from src.domain.enums import LogComponent, MediaType, RepeatRefusal
 
 
 @dataclass(slots=True)
@@ -92,6 +97,7 @@ class AddMediaRequestUseCase:
         series_id = lookup.existing_series_id
         added = series_id is None
         skipped: list[SkippedMediaDTO] = []
+        unrequested: set[int | None] = set(seasons)
         if series_id is None:
             # Sonarr wants to know what to monitor to add a series at all, and a
             # series monitoring nothing is not something anyone asked for.
@@ -109,20 +115,27 @@ class AddMediaRequestUseCase:
             )
         else:
             # Settled before anything is written to Sonarr, which a season that
-            # is not the caller's to ask for again must leave as it was - down
-            # to the future seasons, when no other was asked for along with it.
-            skipped = await self._skipped_seasons(series_id, seasons, command.scope)
-            if skipped:
-                skipped_seasons = {skip.season_number for skip in skipped}
-                seasons = [season for season in seasons if season not in skipped_seasons]
-                if not seasons:
-                    return AddMediaRequestResultDTO(skipped=skipped)
+            # is not the caller's to ask for again must leave as it was.
+            await self._require_allowed_series(series_id, command.allowed_root_folders)
+            asked = seasons
+            skipped, requested = await self._look_up_seasons(series_id, asked, command.scope)
+            skipped_seasons = {skip.season_number for skip in skipped}
+            seasons = [season for season in asked if season not in skipped_seasons]
+            unrequested -= requested
+            # Seasons still to come are everybody's who asked for the series, so
+            # whether Sonarr monitors them is not for one of them to change.
+            shared = await has_requests_of_others(self._repository, series_id, command.scope)
+            if not seasons and shared and not skipped:
+                skipped.append(SkippedMediaDTO(reason=RepeatRefusal.ALREADY_REQUESTED))
+            if not seasons and skipped:
+                return AddMediaRequestResultDTO(skipped=skipped)
+            monitor_new_seasons = None if shared else command.monitor_new_seasons
             # Already in the library, so the root folder is Sonarr's to keep and
             # only the season monitoring needs widening.
             await self._sonarr.apply_season_monitoring(
                 series_id,
                 monitor=seasons,
-                monitor_new_seasons=command.monitor_new_seasons,
+                monitor_new_seasons=monitor_new_seasons,
             )
             # Asking for no season is how a series whose every season Sonarr
             # already covers still gets its future-seasons flag set: there is
@@ -153,20 +166,38 @@ class AddMediaRequestUseCase:
             requests=len(request_ids),
             skipped=len(skipped),
         )
-        return await self._result(request_ids, command.scope, skipped)
+        return await self._result(request_ids, command, skipped, unrequested)
 
-    async def _skipped_seasons(
+    async def _look_up_seasons(
         self, series_id: int, seasons: list[int], scope: RequestScope
-    ) -> list[SkippedMediaDTO]:
+    ) -> tuple[list[SkippedMediaDTO], set[int]]:
+        """Which seasons are not the caller's to ask for, and which have a request."""
+
         skipped: list[SkippedMediaDTO] = []
+        requested: set[int] = set()
         for season in seasons:
             existing = await self._repository.find_by_sonarr(
                 sonarr_series_id=series_id, season_number=season
             )
-            refusal = existing and repeat_refusal(existing, scope)
-            if refusal:
+            if existing is None:
+                continue
+            requested.add(season)
+            refusal = repeat_refusal(existing, scope)
+            if refusal is not None:
                 skipped.append(SkippedMediaDTO(reason=refusal, season_number=season))
-        return skipped
+        return skipped, requested
+
+    async def _require_allowed_series(self, series_id: int, allowed: list[str] | None) -> None:
+        if allowed is not None:
+            series = await self._sonarr.get_series(series_id)
+            folders = await self._sonarr.get_root_folders()
+            _require_allowed(root_folder_of(series.path, series.root_folder_path, folders), allowed)
+
+    async def _require_allowed_movie(self, movie_id: int, allowed: list[str] | None) -> None:
+        if allowed is not None:
+            movie = await self._radarr.get_movie(movie_id)
+            folders = await self._radarr.get_root_folders()
+            _require_allowed(root_folder_of(movie.path, movie.root_folder_path, folders), allowed)
 
     async def _confine_to_requested_seasons(
         self,
@@ -225,6 +256,8 @@ class AddMediaRequestUseCase:
             raise MediaNotFoundError(MediaType.MOVIE, command.provider_id)
 
         movie_id = lookup.existing_movie_id
+        # A movie's request has no season.
+        unrequested: set[int | None] = {None}
         if movie_id is None:
             await self._validate_root_folder(
                 MediaType.MOVIE, command.root_folder_path, command.allowed_root_folders
@@ -236,10 +269,13 @@ class AddMediaRequestUseCase:
             )
         else:
             # As for a season: before Radarr is written to.
+            await self._require_allowed_movie(movie_id, command.allowed_root_folders)
             existing = await self._repository.find_by_radarr(radarr_movie_id=movie_id)
-            refusal = existing and repeat_refusal(existing, command.scope)
-            if refusal:
-                return AddMediaRequestResultDTO(skipped=[SkippedMediaDTO(reason=refusal)])
+            if existing is not None:
+                unrequested.clear()
+                refusal = repeat_refusal(existing, command.scope)
+                if refusal is not None:
+                    return AddMediaRequestResultDTO(skipped=[SkippedMediaDTO(reason=refusal)])
             await self._radarr.set_movie_monitored(movie_id)
 
         request_id = await self._sync_radarr.sync_movie_by_id(
@@ -251,7 +287,7 @@ class AddMediaRequestUseCase:
             radarr_movie_id=movie_id,
             request_id=request_id,
         )
-        return await self._result([request_id] if request_id else [], command.scope, [])
+        return await self._result([request_id] if request_id else [], command, [], unrequested)
 
     async def _resolve_quality_profile(self, media_type: MediaType) -> int:
         """Pick the quality profile to add against.
@@ -290,16 +326,28 @@ class AddMediaRequestUseCase:
             raise DisallowedRootFolderError(root_folder_path)
 
     async def _result(
-        self, request_ids: list[str], scope: RequestScope, skipped: list[SkippedMediaDTO]
+        self,
+        request_ids: list[str],
+        command: AddMediaRequestCommand,
+        skipped: list[SkippedMediaDTO],
+        unrequested: set[int | None],
     ) -> AddMediaRequestResultDTO:
         result = AddMediaRequestResultDTO(skipped=list(skipped))
         for request_id in request_ids:
             record = await self._repository.get_request(request_id)
             if record is None:
                 continue
+            if record.owner_user_id is None and record.season_number in unrequested:
+                # There was none to begin with, so the sync got to the season this
+                # monitored before the request for it was created here.
+                record = await self._repository.update_request(
+                    record.id, UpdateMediaRequestData(owner_user_id=command.owner_user_id)
+                )
+                if record is None:
+                    continue
             # Asked again, as somebody else's request can turn up while Sonarr
             # or Radarr is being waited for.
-            refusal = repeat_refusal(record, scope)
+            refusal = repeat_refusal(record, command.scope)
             if refusal is None:
                 result.requests.append(record_to_dto(record))
             else:
@@ -307,6 +355,11 @@ class AddMediaRequestUseCase:
                     SkippedMediaDTO(reason=refusal, season_number=record.season_number)
                 )
         return result
+
+
+def _require_allowed(root_folder: str | None, allowed: list[str]) -> None:
+    if root_folder not in allowed:
+        raise DisallowedRootFolderError(root_folder or "")
 
 
 __all__ = ["AddMediaRequestCommand", "AddMediaRequestUseCase"]

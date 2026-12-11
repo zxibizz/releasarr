@@ -80,13 +80,20 @@ class LibraryFolderUnavailableError(ValueError):
 
 
 class SeasonsRequestedByOthersError(PermissionError):
-    """Raised when a season selection would drop seasons other users asked for."""
+    """Raised when a season selection would drop seasons the caller did not ask for."""
 
     def __init__(self, season_numbers: list[int]) -> None:
         seasons = ", ".join(str(season) for season in season_numbers)
-        super().__init__(f"Seasons requested by somebody else cannot be removed: {seasons}")
+        super().__init__(f"Seasons you did not request cannot be removed: {seasons}")
         self.season_numbers = season_numbers
         self.details = {"season_numbers": season_numbers}
+
+
+class SharedSeriesError(PermissionError):
+    """Raised when moving a series would move seasons the caller did not ask for."""
+
+    def __init__(self) -> None:
+        super().__init__("The series has seasons you did not request, which would move with it")
 
 
 __all__ = [
@@ -99,4 +106,5 @@ __all__ = [
     "SeasonSelectionError",
     "SeasonsRequestedByOthersError",
     "SeasonsUnmanageableError",
+    "SharedSeriesError",
 ]

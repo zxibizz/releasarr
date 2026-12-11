@@ -44,7 +44,7 @@ from src.application.interfaces.releases import (
 from src.application.interfaces.sonarr import SeriesLookup
 from src.application.interfaces.tmdb import TmdbMovieMetadata, TmdbSearchResult
 from src.application.interfaces.tvdb import TvdbSearchResult
-from src.application.interfaces.users import CreateUserData
+from src.application.interfaces.users import CreateUserData, UpdateUserData
 from src.application.use_cases.auth import Principal
 from src.application.use_cases.auth.permissions import RequestScope, build_service_principal
 from src.application.use_cases.requests import repeat_request
@@ -442,6 +442,10 @@ async def test_a_request_within_reach_works(
     request_id: str,
 ) -> None:
     await world.call(user, "GET", "/releases/search?q=example")
+    if user == "alice":
+        # A series moves whole, so it is hers to move while nobody else asked for it.
+        for other in ("req-bob", "req-nobody"):
+            await world.container.repositories.media_requests.delete_request(other)
 
     response = await world.call(user, method, f"/requests/{request_id}{suffix}", body)
 
@@ -1192,10 +1196,9 @@ async def test_seasons_already_requested_do_not_hold_up_the_others(world: World)
     assert [await world.owner(request_id) for request_id in REQUESTS] == list(REQUESTS.values())
 
 
-@pytest.mark.parametrize("owner", ["bob", None])
 @pytest.mark.asyncio
 async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
-    world: World, monkeypatch: pytest.MonkeyPatch, owner: str | None
+    world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """While Sonarr was being waited for, long after it was looked for."""
 
@@ -1203,7 +1206,7 @@ async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
     wait = world.sonarr.wait_for_series_episodes
 
     async def wait_while_it_is_requested(*args: Any, **kwargs: Any) -> Any:
-        await add_request(world.container, "req-late", owner, 3)
+        await add_request(world.container, "req-late", "bob", 3)
         await world.set_status("req-late", MediaRequestStatus.COMPLETED)
         return await wait(*args, **kwargs)
 
@@ -1214,7 +1217,60 @@ async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
     assert response.json() == {"requests": [], "skipped": [_skipped(3, "already_in_library")]}
     record = await world.container.repositories.media_requests.get_request("req-late")
     assert record is not None
-    assert (record.status, record.owner_user_id) == (MediaRequestStatus.COMPLETED, owner)
+    assert (record.status, record.owner_user_id) == (MediaRequestStatus.COMPLETED, "bob")
+
+
+@pytest.mark.parametrize(
+    ("user", "owner"), [("alice", "alice"), ("admin", "admin"), ("service", None)]
+)
+@pytest.mark.asyncio
+async def test_a_season_the_sync_got_to_first_belongs_to_whoever_asked_for_it(
+    world: World, monkeypatch: pytest.MonkeyPatch, user: str, owner: str | None
+) -> None:
+    """It finds the season monitored, and neither a request for it nor an owner to copy."""
+
+    for request_id in REQUESTS:
+        await world.container.repositories.media_requests.delete_request(request_id)
+    wait = world.sonarr.wait_for_series_episodes
+
+    async def wait_while_it_syncs(*args: Any, **kwargs: Any) -> Any:
+        await world.container.use_cases.media_requests.sync_sonarr.execute()
+        return await wait(*args, **kwargs)
+
+    monkeypatch.setattr(world.sonarr, "wait_for_series_episodes", wait_while_it_syncs)
+
+    response = await world.call(user, "POST", "/discover/requests", _ask([3]))
+
+    body = response.json()
+    assert body["skipped"] == []
+    (request,) = body["requests"]
+    assert request["season_number"] == 3
+    assert await world.owner(request["id"]) == owner
+
+
+@pytest.mark.asyncio
+async def test_a_season_requested_twice_at_once_has_one_request(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bob's is created between alice's being looked for and being created."""
+
+    await world.container.repositories.media_requests.delete_request("req-nobody")
+    repository = world.container.repositories.media_requests
+    create = type(repository).create_request
+
+    async def create_after_bob(self: Any, data: CreateMediaRequestData) -> Any:
+        monkeypatch.setattr(type(repository), "create_request", create)
+        await add_request(world.container, "req-late", "bob", 3)
+        return await self.create_request(data)
+
+    monkeypatch.setattr(type(repository), "create_request", create_after_bob)
+
+    response = await world.call("alice", "POST", "/discover/requests", _ask([3]))
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {"requests": [], "skipped": [_skipped(3, "already_requested")]}
+    assert await world.request_ids() == {"req-alice", "req-bob", "req-late"}
+    assert await world.owner("req-late") == "bob"
 
 
 @pytest.mark.parametrize(
@@ -1354,6 +1410,193 @@ async def test_a_request_created_outright_belongs_to_its_creator(
 
     assert response.status_code == 201, response.text
     assert await world.owner(response.json()["id"]) == owner
+
+
+@pytest.mark.parametrize("kind", ["movie", "season"])
+@pytest.mark.asyncio
+async def test_a_request_moved_to_a_season_taken_at_the_same_moment_is_refused(
+    world: World, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Looked for and not found, and there by the time of the write."""
+
+    repository = type(world.container.repositories.media_requests)
+
+    async def not_found(self: Any, **_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(repository, "find_by_sonarr", not_found)
+    monkeypatch.setattr(repository, "find_by_radarr", not_found)
+    if kind == "movie":
+        await add_request(world.container, "req-movie", "bob", None)
+        response = await world.call("alice", "POST", "/discover/requests", _ask())
+    else:
+        response = await world.call("alice", "PATCH", "/requests/req-alice", {"season_number": 2})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "season_number_taken"
+
+
+# --- What a series has in common for all of its requests --------------------
+
+
+async def _leave_alice_the_series(world: World) -> None:
+    for other in ("req-bob", "req-nobody"):
+        await world.container.repositories.media_requests.delete_request(other)
+
+
+def _seasons(*season_numbers: int, monitor_new: bool) -> dict[str, Any]:
+    return {"season_numbers": list(season_numbers), "monitor_new_seasons": monitor_new}
+
+
+@pytest.mark.parametrize("others", [["req-bob"], ["req-nobody"]])
+@pytest.mark.parametrize("monitor_new", [True, False])
+@pytest.mark.asyncio
+async def test_seasons_to_come_are_not_ones_users_to_switch(
+    world: World, others: list[str], monitor_new: bool
+) -> None:
+    for other in {"req-bob", "req-nobody"} - set(others):
+        await world.container.repositories.media_requests.delete_request(other)
+    before = await world.state()
+
+    asked = await world.call(
+        "alice",
+        "POST",
+        "/discover/requests",
+        {**_ask([]), "monitor_new_seasons": monitor_new},
+    )
+    assert asked.status_code == 201
+    assert asked.json() == {"requests": [], "skipped": [_skipped(None, "already_requested")]}
+    assert await world.state() == before
+
+    # Along with something that is the caller's, the rest of the call is done.
+    await world.call(
+        "alice",
+        "POST",
+        "/discover/requests",
+        {**_ask([1]), "monitor_new_seasons": monitor_new},
+    )
+    selected = await world.call(
+        "alice",
+        "PUT",
+        "/requests/req-alice/seasons",
+        _seasons(1, 2, 3, monitor_new=monitor_new),
+    )
+    assert selected.status_code == 200, selected.text
+    assert [write["monitor_new_seasons"] for write in world.sonarr.monitored] == [None, None]
+
+
+@pytest.mark.parametrize("user", ["alice", "viewer", "admin", "service"])
+@pytest.mark.asyncio
+async def test_seasons_to_come_are_there_to_switch_for_whoever_reaches_every_request(
+    world: World, user: str
+) -> None:
+    if user == "alice":
+        await _leave_alice_the_series(world)
+
+    for body in (_ask([]), _ask([1])):
+        assert (await world.call(user, "POST", "/discover/requests", body)).json()["skipped"] == []
+    response = await world.call(
+        user, "PUT", "/requests/req-alice/seasons", _seasons(1, 2, 3, monitor_new=False)
+    )
+
+    assert response.status_code == 200, response.text
+    assert [write["monitor_new_seasons"] for write in world.sonarr.monitored] == [
+        True,
+        True,
+        False,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_monitored_season_nobody_requested_is_not_one_users_to_drop(world: World) -> None:
+    """The next sync would have made a request of it."""
+
+    await _leave_alice_the_series(world)
+    before = await world.state()
+    body = _seasons(1, 2, monitor_new=False)
+
+    response = await world.call("alice", "PUT", "/requests/req-alice/seasons", body)
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "seasons_requested_by_others"
+    assert response.json()["details"] == {"season_numbers": [3]}
+    assert await world.state() == before
+    response = await world.call("admin", "PUT", "/requests/req-alice/seasons", body)
+    assert response.status_code == 200, response.text
+    assert world.sonarr.monitored[-1]["unmonitor"] == [3]
+
+
+@pytest.mark.parametrize("other", ["req-bob", "req-nobody"])
+@pytest.mark.asyncio
+async def test_a_series_others_asked_for_is_not_one_users_to_move(world: World, other: str) -> None:
+    for request_id in {"req-bob", "req-nobody"} - {other}:
+        await world.container.repositories.media_requests.delete_request(request_id)
+    before = await world.state()
+    body = {"root_folder_path": "/anime"}
+
+    response = await world.call("alice", "PUT", "/requests/req-alice/library-folder", body)
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "series_shared"
+    assert await world.state() == before
+    for user in ("viewer", "admin", "service"):
+        world.sonarr.moved.clear()
+        world.sonarr._catalogue[SERIES_ID].root_folder_path = "/tv"
+        world.sonarr._catalogue[SERIES_ID].path = "/tv/Example Show"
+        response = await world.call(user, "PUT", "/requests/req-alice/library-folder", body)
+        assert response.status_code == 200, response.text
+        assert world.sonarr.moved == [(SERIES_ID, "/anime")]
+
+
+@pytest.mark.parametrize("kind", ["movie", "season", "no season"])
+@pytest.mark.asyncio
+async def test_a_title_in_a_folder_out_of_bounds_is_not_there_to_ask_for(
+    world: World, kind: str
+) -> None:
+    await _leave_alice_the_series(world)
+    movie = cast(Any, world.container.services.radarr)._catalogue[MOVIE_ID]
+    movie.root_folder_path, movie.path = "/movies", "/movies/Example Movie"
+    body = {"movie": _ask(), "season": _ask([2]), "no season": _ask([])}[kind]
+
+    async def allow(*folders: str) -> None:
+        await world.container.repositories.users.update_user(
+            "alice", UpdateUserData(allowed_root_folders=list(folders))
+        )
+
+    await allow("/anime")
+    before = await world.state()
+    response = await world.call("alice", "POST", "/discover/requests", body)
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "root_folder_not_allowed"
+    assert await world.state() == before
+
+    await allow("/tv", "/movies")
+    response = await world.call("alice", "POST", "/discover/requests", body)
+    assert response.status_code == 201, response.text
+    assert response.json()["skipped"] == []
+
+    await allow()
+    assert (await world.call("admin", "POST", "/discover/requests", body)).status_code == 201
+
+
+@pytest.mark.parametrize("new_owner", ["alice", "bob", None])
+@pytest.mark.asyncio
+async def test_only_an_admin_says_whose_a_request_is(world: World, new_owner: str | None) -> None:
+    before = await world.state()
+    body = {"owner_user_id": new_owner}
+
+    # Not even their own, which would be a way to leave it with nobody.
+    for user, request_id in (("alice", "req-alice"), ("viewer", "req-bob")):
+        response = await world.call(user, "PATCH", f"/requests/{request_id}", body)
+        assert response.status_code == 403
+        assert response.json()["code"] == "forbidden"
+    assert (await world.call("alice", "PATCH", "/requests/req-bob", body)).status_code in (403, 404)
+    assert await world.state() == before
+
+    for user in ("admin", "service"):
+        response = await world.call(user, "PATCH", "/requests/req-bob", body)
+        assert response.status_code == 200, response.text
+        assert await world.owner("req-bob") == new_owner
 
 
 # --- What "view all requests" lets a user do --------------------------------
