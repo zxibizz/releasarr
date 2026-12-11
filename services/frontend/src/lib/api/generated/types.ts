@@ -107,8 +107,8 @@ export interface paths {
          *     season's request moves with it. The path is rewritten before the answer
          *     and the files are moved in the background by the *arr app, which puts the
          *     path back if the move fails. A restricted caller must be allowed both the
-         *     current and the new root folder. Moving to the folder it is already in
-         *     changes nothing.
+         *     current and the new root folder, and every request the series has must be
+         *     theirs to change. Moving to the folder it is already in changes nothing.
          */
         put: operations["moveRequestLibraryFolder"];
         post?: never;
@@ -1840,10 +1840,10 @@ export interface components {
             /** @description TVDB id for a series, TMDB id for a movie. */
             provider_id: number;
             root_folder_path: string;
-            /** @description Seasons to request. Required to add a series Sonarr does not hold yet, and rejected for movies. Empty for a series already in the library requests nothing and sets only monitor_new_seasons. */
+            /** @description Seasons to request. Required to add a series Sonarr does not hold yet, and rejected for movies. Empty for a series already in the library requests nothing and sets only monitor_new_seasons, if every request the series has is the caller's to change. */
             season_numbers?: number[] | null;
             /**
-             * @description Ask Sonarr to monitor seasons announced later, which the sync then turns into requests of their own. Series only.
+             * @description Ask Sonarr to monitor seasons announced later, which the sync then turns into requests of their own. Series only. Ignored for a series in the library with a request the caller may not change.
              * @default false
              */
             monitor_new_seasons: boolean;
@@ -1851,7 +1851,10 @@ export interface components {
         UpdateSeasonsPayload: {
             /** @description The seasons Sonarr should monitor afterwards, saved to its own flags as given. Absolute rather than a delta: a season left out is unmonitored in Sonarr and any request it had removed. Specials are out of scope and keep what they had, and a selection that unmonitors the last season of a series with no episode file deletes the series from Sonarr as well. */
             season_numbers: number[];
-            /** @default false */
+            /**
+             * @description Ignored where the series has a request the caller may not change; the response says what it is.
+             * @default false
+             */
             monitor_new_seasons: boolean;
         };
         AddRequestResponse: {
@@ -1861,7 +1864,7 @@ export interface components {
             skipped: components["schemas"]["SkippedMedia"][];
         };
         SkippedMedia: {
-            /** @description Absent for a movie. */
+            /** @description Null for a movie, and for a series asked for without any season. */
             season_number?: number | null;
             /**
              * @description `already_in_library`: the request is completed. `already_requested`:
@@ -2525,7 +2528,12 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The caller may not use the current or the new root folder. */
+            /**
+             * @description The caller may not use the current or the new root folder
+             *     (`root_folder_not_allowed`), or the series has a request they may not
+             *     change - another user's, or nobody's (`series_shared`). Nothing was
+             *     moved.
+             */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2675,8 +2683,9 @@ export interface operations {
                 };
             };
             /**
-             * @description The selection drops a season that somebody else requested
-             *     (`seasons_requested_by_others`). Nothing was changed.
+             * @description The selection drops a season the caller did not request
+             *     (`seasons_requested_by_others`): one that somebody else did, or that
+             *     Sonarr monitors without a request. Nothing was changed.
              */
             403: {
                 headers: {
@@ -2879,8 +2888,9 @@ export interface operations {
             };
             /**
              * @description A release with the same identifier already exists
-             *     (`release_conflict`), or the torrent belongs to a release the caller
-             *     may not change (`torrent_taken`).
+             *     (`release_conflict`), or the torrent is not the caller's to take
+             *     (`torrent_taken`): a release they may not change has it, or it is in
+             *     qBittorrent without a release.
              */
             409: {
                 headers: {
@@ -2899,8 +2909,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Unexpected server error. */
+            /** @description Unexpected server error, or qBittorrent did not say whether it has the torrent already (`release_download_failed`). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description qBittorrent is not configured. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3202,7 +3221,10 @@ export interface operations {
             };
             /**
              * @description The release, or another one of the same torrent, also serves another
-             *     user's request (`release_shared`).
+             *     user's request (`release_shared`), or a file may not be mapped as
+             *     asked (`mapping_not_allowed`): a request of one's own only takes files
+             *     of its own season, or of its own movie. The mappings a file has
+             *     already may be sent back, whatever they are. Nothing was changed.
              */
             403: {
                 headers: {
@@ -3507,7 +3529,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Request already has an active download, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`), or the caller found the release for another request (`release_found_for_another_request`), or its torrent belongs to a release the caller may not change (`torrent_taken`). */
+            /** @description Request already has an active download, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`), or the caller found the release for another request (`release_found_for_another_request`), or its torrent is not the caller's to take (`torrent_taken`): a release they may not change has it, or it is in qBittorrent without a release. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3586,7 +3608,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The release is already registered (`release_download_conflict`), or its torrent belongs to a release the caller may not change (`torrent_taken`), or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
+            /** @description The release is already registered (`release_download_conflict`), or its torrent is not the caller's to take (`torrent_taken`): a release they may not change has it, or it is in qBittorrent without a release, or the request already has releases and `existing_releases` was not supplied (`existing_releases_decision_required`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3634,6 +3656,19 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReleaseRefreshResponse"];
+                };
+            };
+            /**
+             * @description None of the request's releases is the caller's to change
+             *     (`release_shared`). Of several, the ones that are not are left out of
+             *     the second pass.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Request not found. */
@@ -3854,6 +3889,10 @@ export interface operations {
              *     caller may not change - another user's, or nobody's - is named in
              *     `skipped` instead. Nothing is changed for it, in Sonarr and Radarr
              *     included, and where nothing else was asked for, nothing at all is.
+             *     Seasons still to come are every request's of a series, so
+             *     `monitor_new_seasons` is ignored where one of them is not the
+             *     caller's; asking for nothing but that is named in `skipped` as well,
+             *     without a season.
              */
             201: {
                 headers: {
@@ -3872,8 +3911,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The caller may not use the root folder, or the one a title in the library already is in (`root_folder_not_allowed`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description No media matches the provider id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The movie was requested at the same moment (`season_number_taken`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
