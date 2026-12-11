@@ -111,3 +111,45 @@ async def test_a_torrent_is_read_by_its_hash() -> None:
 
     assert torrent == {"hash": "a" * 40}
     assert asked == ["a" * 40]
+
+
+@pytest.mark.parametrize("answer", [httpx.Response(500), httpx.Response(200, json={"not": "it"})])
+@pytest.mark.asyncio
+async def test_reading_torrents_tells_no_answer_from_no_torrents(answer: httpx.Response) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="Ok.") if "login" in request.url.path else answer
+
+    client = _client(httpx.MockTransport(handler))
+    assert await client.list_torrents() == []
+    with pytest.raises(HttpClientError):
+        await client.read_torrents()
+
+
+@pytest.mark.asyncio
+async def test_the_files_of_a_torrent_are_listed() -> None:
+    logins = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal logins
+        if request.url.path.endswith("/auth/login"):
+            logins += 1
+            return httpx.Response(200, text="Ok.")
+        assert request.url.path.endswith("/torrents/files")
+        assert dict(request.url.params) == {"hash": "a" * 40}
+        # The session it has run out of by the first call.
+        if logins == 1:
+            return httpx.Response(403)
+        return httpx.Response(200, json=[{"name": "Show/1.mkv", "size": 1}])
+
+    assert await _client(httpx.MockTransport(handler)).list_files("a" * 40) == ["Show/1.mkv"]
+
+
+@pytest.mark.asyncio
+async def test_files_that_cannot_be_listed_are_not_none() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, text="Ok.")
+        return httpx.Response(404)
+
+    with pytest.raises(HttpClientError):
+        await _client(httpx.MockTransport(handler)).list_files("a" * 40)

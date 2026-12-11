@@ -52,6 +52,7 @@ from src.application.interfaces.releases import (
     ReleaseSearchResults,
     ReleaseSearchService,
     ReleaseTorrentState,
+    SharingTorrent,
     TorrentFetchError,
 )
 from src.application.interfaces.request_warnings import RequestWarningRecord
@@ -333,13 +334,19 @@ class UnusedReleaseDownloadCalls:
     ) -> QueuedDownload:
         raise NotImplementedError
 
-    async def delete_download(self, release_id: str) -> None:
+    async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
         raise NotImplementedError
 
     async def get_torrent_state(self, info_hash: str) -> ReleaseTorrentState | None:
         raise NotImplementedError
 
     async def get_download_directory(self, info_hash: str) -> str | None:
+    async def has_torrent(self, info_hash: str) -> bool:
+        return False
+
+    async def torrents_sharing_files(self, info_hash: str) -> list[SharingTorrent]:
+        return []
+
         raise NotImplementedError
 
 
@@ -1011,6 +1018,8 @@ class InMemoryReleaseDownloadService(ReleaseDownloadService):
     async def queue_download(
         self,
         request_id: str,
+    # Other torrents with files of one's, keyed the same.
+    sharing: dict[str, list[SharingTorrent]] = field(default_factory=dict)
         release_id: str,
         magnet_link: str,
         torrent_bytes: bytes | None = None,
@@ -1043,7 +1052,13 @@ class InMemoryReleaseDownloadService(ReleaseDownloadService):
             details=details,
         )
 
-    async def delete_download(self, release_id: str) -> None:
+    async def has_torrent(self, info_hash: str) -> bool:
+        return info_hash.upper() in self.torrents
+
+    async def torrents_sharing_files(self, info_hash: str) -> list[SharingTorrent]:
+        return self.sharing.get(info_hash.upper(), [])
+
+    async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
         self.downloads = [entry for entry in self.downloads if entry[1] != release_id]
 
     async def get_torrent_state(self, info_hash: str) -> ReleaseTorrentState | None:

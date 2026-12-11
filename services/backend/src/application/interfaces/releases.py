@@ -260,6 +260,14 @@ class ReleaseRepository(Protocol):
         status: ReleaseStatus | None,
         request_id: str | None,
         owner_user_id: str | None = None,
+@dataclass(slots=True, frozen=True)
+class SharingTorrent:
+    """A torrent in the download client that has files of another's."""
+
+    info_hash: str
+    tags: frozenset[str]
+
+
     ) -> tuple[list[ReleaseRecord], int]:
         """Return paginated releases matching the provided filters.
 
@@ -427,8 +435,23 @@ class ReleaseDownloadService(Protocol):
     ) -> QueuedDownload:
         """Download a release for the provided request identifier."""
 
-    async def delete_download(self, release_id: str) -> None:
-        """Remove a release download from the client."""
+    async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
+        """Remove a torrent from the client, along with its files."""
+
+    async def torrents_sharing_files(self, info_hash: str) -> list[SharingTorrent]:
+        """The client's other torrents that have files where this one does.
+
+        The same release found on two trackers is two torrents with one set of
+        files between them, as both are downloaded to the same directory. Raises
+        when the client could not be asked.
+        """
+
+    async def has_torrent(self, info_hash: str) -> bool:
+        """Whether the client has the torrent, whoever added it.
+
+        Raises when the client could not be asked, so that not knowing never
+        passes for a no.
+        """
 
     async def get_download_directory(self, info_hash: str) -> str | None:
         """Return the absolute directory the client downloaded a torrent into.
@@ -481,3 +504,4 @@ __all__ = [
     "ReleaseTorrentState",
     "TorrentFetchError",
 ]
+    "SharingTorrent",

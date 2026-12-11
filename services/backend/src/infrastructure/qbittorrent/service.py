@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -11,6 +12,7 @@ from src.application.interfaces.releases import (
     QueuedDownload,
     ReleaseDownloadService,
     ReleaseTorrentState,
+    SharingTorrent,
 )
 from src.application.utility.torrent_state import project_torrent_state
 
@@ -48,6 +50,10 @@ class QbittorrentClientPort(Protocol):
     async def delete_torrent(self, info_hash: str, delete_files: bool = False) -> None: ...
 
     async def get_torrent(self, info_hash: str) -> dict[str, Any] | None: ...
+
+    async def read_torrents(self) -> list[dict[str, Any]]: ...
+
+    async def list_files(self, info_hash: str) -> list[str]: ...
 
 
 @dataclass(slots=True)
@@ -126,8 +132,44 @@ class QbittorrentReleaseDownloadService(ReleaseDownloadService):
         tags.append(request_id)
         return tags
 
-    async def delete_download(self, release_id: str) -> None:
-        await self.client.delete_torrent(release_id, delete_files=True)
+    async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
+        await self.client.delete_torrent(release_id, delete_files=delete_files)
+
+    async def has_torrent(self, info_hash: str) -> bool:
+        return any(_is(torrent, info_hash) for torrent in await self.client.read_torrents())
+
+    async def torrents_sharing_files(self, info_hash: str) -> list[SharingTorrent]:
+        torrents = await self.client.read_torrents()
+        ours = next((torrent for torrent in torrents if _is(torrent, info_hash)), None)
+        if ours is None:
+            return []
+        return [
+            SharingTorrent(info_hash=str(other.get("hash") or ""), tags=_tags(other))
+            for other in torrents
+            if other is not ours and await self._share_files(ours, other)
+        ]
+
+    async def _share_files(self, ours: dict[str, Any], other: dict[str, Any]) -> bool:
+        path, other_path = _content_path(ours), _content_path(other)
+        if path is None or other_path is None:
+            return False
+        if path == other_path:
+            return True
+        # One inside of the other says little when the outer one is the whole
+        # download directory, which it is for a torrent with no directory of its
+        # own. Its files tell.
+        if _contains(other_path, path):
+            return await self._has_files_in(other, path)
+        if _contains(path, other_path):
+            return await self._has_files_in(ours, other_path)
+        return False
+
+    async def _has_files_in(self, torrent: dict[str, Any], path: str) -> bool:
+        save_path = str(torrent.get("save_path") or "")
+        files = await self.client.list_files(str(torrent["hash"]))
+        return any(
+            _contains(path, posixpath.normpath(posixpath.join(save_path, file))) for file in files
+        )
 
     async def get_download_directory(self, info_hash: str) -> str | None:
         """The torrent's save path as qBittorrent currently reports it.
@@ -150,6 +192,27 @@ class QbittorrentReleaseDownloadService(ReleaseDownloadService):
         if torrent is None:
             return None
         return project_torrent_state(torrent)
+
+
+def _is(torrent: dict[str, Any], info_hash: str) -> bool:
+    """Whether it is the torrent; one that is v1 and v2 both is listed by the v2 hash."""
+
+    wanted = info_hash.lower()
+    return any(str(torrent.get(key) or "").lower() == wanted for key in ("hash", "infohash_v1"))
+
+
+def _content_path(torrent: dict[str, Any]) -> str | None:
+    path = torrent.get("content_path")
+    return posixpath.normpath(path) if isinstance(path, str) and path else None
+
+
+def _tags(torrent: dict[str, Any]) -> frozenset[str]:
+    tags = str(torrent.get("tags") or "").split(",")
+    return frozenset(tag for tag in map(str.strip, tags) if tag)
+
+
+def _contains(outer: str, inner: str) -> bool:
+    return inner == outer or inner.startswith(outer.rstrip("/") + "/")
 
 
 __all__ = ["QbittorrentReleaseDownloadService"]

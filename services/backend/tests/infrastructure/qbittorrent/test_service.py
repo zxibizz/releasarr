@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from src.domain.enums import ReleaseStatus
+from src.infrastructure.http import HttpClientError
 from src.infrastructure.qbittorrent.service import QbittorrentReleaseDownloadService
 
 
 class FakeQbittorrentClient:
     is_configured = True
 
-    def __init__(self, torrent: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        torrent: dict[str, Any] | None = None,
+        torrents: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.calls: list[tuple[object, ...]] = []
-        self.deleted: list[str] = []
+        self.deleted: list[tuple[str, bool]] = []
         self.torrent = torrent
+        # As qBittorrent lists them, with the files of each under "files".
+        self.torrents = torrents
 
     async def add_magnet(
         self,
@@ -60,10 +67,21 @@ class FakeQbittorrentClient:
         )
 
     async def delete_torrent(self, info_hash: str, delete_files: bool = False) -> None:
-        self.deleted.append(info_hash)
+        self.deleted.append((info_hash, delete_files))
 
     async def get_torrent(self, info_hash: str) -> dict[str, Any] | None:
         return self.torrent
+
+    async def read_torrents(self) -> list[dict[str, Any]]:
+        if self.torrents is None:
+            raise HttpClientError("qBittorrent is down")
+        return self.torrents
+
+    async def list_files(self, info_hash: str) -> list[str]:
+        (files,) = [t["files"] for t in await self.read_torrents() if t["hash"] == info_hash]
+        if files is None:
+            raise HttpClientError("qBittorrent is down")
+        return cast(list[str], files)
 
 
 @pytest.mark.asyncio
@@ -194,3 +212,130 @@ async def test_torrent_state_is_none_for_a_torrent_the_client_lacks() -> None:
     service = QbittorrentReleaseDownloadService(client=FakeQbittorrentClient(torrent=None))
 
     assert await service.get_torrent_state("abc123") is None
+
+
+def _torrent(
+    hash_: str, content_path: str, files: list[str] | None = None, **fields: Any
+) -> dict[str, Any]:
+    return {
+        "hash": hash_,
+        "content_path": content_path,
+        "save_path": "/downloads",
+        "files": files,
+        **fields,
+    }
+
+
+@pytest.mark.parametrize("delete_files", [True, False])
+@pytest.mark.asyncio
+async def test_a_torrent_is_deleted_with_its_files_or_without(delete_files: bool) -> None:
+    client = FakeQbittorrentClient()
+
+    await QbittorrentReleaseDownloadService(client=client).delete_download(
+        "abc", delete_files=delete_files
+    )
+
+    assert client.deleted == [("abc", delete_files)]
+
+
+@pytest.mark.parametrize(
+    ("info_hash", "expected"),
+    [("ABC", True), ("abc", True), ("V1", True), ("v2", True), ("other", False)],
+)
+@pytest.mark.asyncio
+async def test_the_client_has_a_torrent_by_whichever_hash(info_hash: str, expected: bool) -> None:
+    """One that is v1 and v2 both is listed by the v2 hash, and added by the other."""
+
+    client = FakeQbittorrentClient(
+        torrents=[
+            _torrent("abc", "/downloads/a", infohash_v1=None),
+            _torrent("v2", "/downloads/b", infohash_v1="v1"),
+        ]
+    )
+    service = QbittorrentReleaseDownloadService(client=client)
+
+    assert await service.has_torrent(info_hash) is expected
+
+
+@pytest.mark.asyncio
+async def test_not_being_answered_is_not_the_client_having_no_torrent() -> None:
+    service = QbittorrentReleaseDownloadService(client=FakeQbittorrentClient(torrents=None))
+
+    with pytest.raises(HttpClientError):
+        await service.has_torrent("abc")
+    with pytest.raises(HttpClientError):
+        await service.torrents_sharing_files("abc")
+
+
+SHOW = "/downloads/Show"
+
+
+@pytest.mark.parametrize(
+    ("ours", "other", "shares"),
+    [
+        pytest.param(_torrent("ours", SHOW), _torrent("other", SHOW), True, id="same"),
+        pytest.param(_torrent("ours", SHOW), _torrent("other", SHOW + "/"), True, id="slash"),
+        pytest.param(
+            _torrent("ours", SHOW), _torrent("other", "/downloads/Show 2"), False, id="prefix"
+        ),
+        pytest.param(
+            _torrent("ours", SHOW), _torrent("other", "/downloads/Film"), False, id="apart"
+        ),
+        pytest.param(
+            _torrent("ours", SHOW, ["Show/1.mkv", "Show/2.mkv"]),
+            _torrent("other", f"{SHOW}/1.mkv"),
+            True,
+            id="theirs inside of ours",
+        ),
+        pytest.param(
+            _torrent("ours", f"{SHOW}/1.mkv"),
+            _torrent("other", SHOW, ["Show/1.mkv", "Show/2.mkv"]),
+            True,
+            id="ours inside of theirs",
+        ),
+        # Without a directory of its own, a torrent's is the whole of the downloads.
+        pytest.param(
+            _torrent("ours", SHOW, ["Show/1.mkv"]),
+            _torrent("other", "/downloads", ["a.mkv", "b.mkv"]),
+            False,
+            id="theirs without a directory",
+        ),
+        pytest.param(
+            _torrent("ours", "/downloads", ["a.mkv", "b.mkv"]),
+            _torrent("other", SHOW, ["Show/1.mkv"]),
+            False,
+            id="ours without a directory",
+        ),
+        pytest.param(
+            _torrent("ours", "/downloads", ["Show/1.mkv", "b.mkv"]),
+            _torrent("other", SHOW, ["Show/1.mkv"]),
+            True,
+            id="ours without a directory, with their file",
+        ),
+        # Not there to ask about until the metadata of a magnet has come.
+        pytest.param(_torrent("ours", ""), _torrent("other", ""), False, id="no files yet"),
+        pytest.param(_torrent("gone", SHOW), _torrent("other", SHOW), False, id="not there"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_torrents_sharing_files(
+    ours: dict[str, Any], other: dict[str, Any], shares: bool
+) -> None:
+    other["tags"] = "releasarr, req-1"
+    client = FakeQbittorrentClient(torrents=[ours, other])
+
+    sharing = await QbittorrentReleaseDownloadService(client=client).torrents_sharing_files("OURS")
+
+    assert [(torrent.info_hash, torrent.tags) for torrent in sharing] == (
+        [("other", frozenset({"releasarr", "req-1"}))] if shares else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_files_that_cannot_be_listed_are_not_taken_to_be_apart() -> None:
+    client = FakeQbittorrentClient(
+        torrents=[_torrent("ours", SHOW, None), _torrent("other", f"{SHOW}/1.mkv")]
+    )
+
+    with pytest.raises(HttpClientError):
+        await QbittorrentReleaseDownloadService(client=client).torrents_sharing_files("ours")

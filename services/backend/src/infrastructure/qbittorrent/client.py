@@ -221,7 +221,22 @@ class QbittorrentClient:
         category: str | None = None,
         tag: str | None = None,
     ) -> list[dict[str, Any]]:
-        """List all torrents, optionally filtered by category or tag."""
+        """List all torrents, optionally filtered by category or tag.
+
+        Empty when qBittorrent does not answer; see :meth:`read_torrents`.
+        """
+        try:
+            return await self.read_torrents(category=category, tag=tag)
+        except HttpClientError:
+            return []
+
+    async def read_torrents(
+        self,
+        category: str | None = None,
+        tag: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """As :meth:`list_torrents`, raising :class:`HttpClientError` instead of
+        passing off not having been answered as there being none."""
         await self._ensure_login()
         params: dict[str, str] = {}
         if category:
@@ -236,9 +251,26 @@ class QbittorrentClient:
                 response = await self._client.get("/torrents/info", params=params)
             response.raise_for_status()
             result = response.json()
-            return result if isinstance(result, list) else []
-        except httpx.HTTPError:
-            return []
+        except httpx.HTTPError as exc:
+            raise HttpClientError(f"qBittorrent request failed: {exc!s}") from exc
+        if not isinstance(result, list):
+            raise HttpClientError("qBittorrent returned an unreadable torrent list")
+        return result
+
+    async def list_files(self, info_hash: str) -> list[str]:
+        """The paths of a torrent's files, relative to its save path."""
+        await self._ensure_login()
+        params = {"hash": _single_hash(info_hash)}
+        try:
+            response = await self._client.get("/torrents/files", params=params)
+            if response.status_code == httpx.codes.FORBIDDEN:
+                self._logged_in = False
+                await self._ensure_login()
+                response = await self._client.get("/torrents/files", params=params)
+            response.raise_for_status()
+            return [str(file["name"]) for file in response.json()]
+        except httpx.HTTPError as exc:
+            raise HttpClientError(f"qBittorrent request failed: {exc!s}") from exc
 
     def _build_payload(
         self,
