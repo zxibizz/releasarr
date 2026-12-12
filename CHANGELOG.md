@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-12
+
+### Fixed
+
+- **Episode numbers written with a Cyrillic «х» are read as `x`.** Names such as
+  `03х05` from Russian trackers, where the separator is the Cyrillic letter, now give season 3
+  episode 5, the same as `03x05`. Resolutions such as `1280х720` are not taken for episode numbers.
+
 ## [0.17.0] - 2026-12-12
 
 ### Added
@@ -349,7 +357,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.1
 [0.17.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.0
 [0.16.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.2
 [0.16.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.1
