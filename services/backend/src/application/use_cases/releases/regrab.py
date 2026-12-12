@@ -341,7 +341,7 @@ class ReleaseRegrapper:
             )
             self._log_for_requests(
                 self._logger.warning,
-                "Release was deleted during a re-grab, the replacement torrent was removed",
+                "Release was deleted during a re-grab",
                 release,
                 release_name=match.release_name,
                 new_hash=new_hash.upper(),

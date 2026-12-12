@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-12
+
+### Fixed
+
+- **A release deleted while it was being re-grabbed no longer leaves the replacement torrent in
+  the download client.** The torrent is removed only when no other release uses it.
+- **Deleting a request, recording file imports and updating a release take the release lock
+  first.** They no longer fail on a concurrent delete or deadlock with each other.
+
 ## [0.16.1] - 2026-12-12
 
 ### Fixed
@@ -322,7 +331,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.16.2...HEAD
+[0.16.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.2
 [0.16.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.1
 [0.16.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.0
 [0.15.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.15.0
