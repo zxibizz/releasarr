@@ -551,3 +551,80 @@ def test_needs_air_dates_only_for_dated_files_without_an_episode() -> None:
     assert matcher.needs_air_dates([make_file("a", "Звёзды (05.12.2026).mkv")])
     assert not matcher.needs_air_dates([make_file("a", "Show.S01E01.mkv")])
     assert not matcher.needs_air_dates([make_file("a", "Звёзды (05.12.2026).mkv", ignored=True)])
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Show 2 (05.12.2026).mkv", "Show (05.12.2026) (720).mkv", "Show - 05 (05.12.2026).mkv"],
+)
+def test_a_lone_dated_file_is_numbered_by_its_date_alone(name: str) -> None:
+    requests = [make_request("req-3", 3)]
+    unmatched = make_file("a", name)
+    matched = make_file("b", name)
+
+    ReleaseFileMatcher().autocomplete([unmatched], requests)
+    ReleaseFileMatcher().autocomplete([matched], requests, {FIRST: [aired(3, 9)]})
+
+    assert unmatched.mapping is None
+    assert placements([matched]) == [("req-3", 3, 9)]
+
+
+def test_a_numberless_neighbour_does_not_turn_a_title_number_into_episodes() -> None:
+    files = [
+        make_file("a", "Show/Show 2 (05.12.2026).mkv"),
+        make_file("b", "Show/Show 2 (12.12.2026).mkv"),
+        make_file("c", "Show/Trailer.mkv"),
+    ]
+    air_dates = {FIRST: [aired(3, 5)], SECOND: [aired(3, 6)]}
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-3", 3)], air_dates)
+
+    assert placements(files[:2]) == [("req-3", 3, 5), ("req-3", 3, 6)]
+    assert files[2].mapping is None
+
+
+def test_a_dated_file_does_not_stop_a_title_number_being_recognised() -> None:
+    files = [
+        make_file("a", "Show/Show 2 - 01.mkv"),
+        make_file("b", "Show/Show 2 - 02.mkv"),
+        make_file("c", "Show/Show 2 (05.12.2026).mkv"),
+    ]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-3", 3)])
+
+    assert placements(files[:2]) == [("req-3", 3, 1), ("req-3", 3, 2)]
+    assert files[2].mapping is None
+
+
+def test_a_file_matched_by_date_earlier_is_not_counted_on_from() -> None:
+    files = [
+        make_file("a", "Show/Show (05.12.2026).mkv"),
+        make_file("b", "Show/Show. Extra.mkv"),
+    ]
+    requests = [make_request("req-3", 3)]
+    matcher = ReleaseFileMatcher()
+
+    matcher.autocomplete(files, requests, {FIRST: [aired(3, 40)]})
+    updates = matcher.autocomplete(files, requests)
+
+    assert placements(files[:1]) == [("req-3", 3, 40)]
+    assert files[1].mapping is None
+    assert updates == []
+
+
+@pytest.mark.parametrize("folder", ["Season 1", "S01", "\u0421\u0435\u0437\u043e\u043d 1"])
+def test_an_unmatched_dated_file_in_a_season_folder_is_not_taken_for_a_movie(
+    folder: str,
+) -> None:
+    files = [make_file("a", f"{folder}/Show 12.12.2026.mkv")]
+    requests = [make_request("req-1", 1), make_movie_request("movie", "Film")]
+
+    ReleaseFileMatcher().autocomplete(files, requests)
+
+    assert files[0].mapping is None
+
+
+def test_needs_no_air_dates_when_the_number_is_spelled_out() -> None:
+    assert not ReleaseFileMatcher().needs_air_dates(
+        [make_file("a", "Show E05 (12.12.2026).mkv")]
+    )

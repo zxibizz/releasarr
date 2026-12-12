@@ -303,7 +303,8 @@ def test_parse_episode_keeps_an_explicit_number_next_to_a_date() -> None:
     parsed = parse_episode("Show.S03E04.12.12.2026.mkv")
 
     assert (parsed.season, parsed.episode) == (3, 4)
-    assert parse_episode("Show - 07 (12.12.2026).mkv", season_hint=1).episode == 7
+    assert parse_episode("Show 1x07 (12.12.2026).mkv").episode == 7
+    assert parse_episode("Show Ep 07 (12.12.2026).mkv").episode == 7
 
 
 def test_parse_episode_never_reads_a_shared_title_number_from_a_dated_name() -> None:
@@ -312,3 +313,16 @@ def test_parse_episode_never_reads_a_shared_title_number_from_a_dated_name() -> 
     )
 
     assert parsed.episode is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Show - 07 (12.12.2026).mkv",
+        "Show 2 (05.12.2026).mkv",
+        "Show (05.12.2026) (720).mkv",
+        "Show 2 (05.12.2026) (12.12.2026).mkv",
+    ],
+)
+def test_parse_episode_reads_no_bare_number_from_a_dated_name(path: str) -> None:
+    assert parse_episode(path, season_hint=1).episode is None

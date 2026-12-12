@@ -14,6 +14,8 @@ from src.application.interfaces.releases import (
     ReleaseRequestSnapshot,
 )
 from src.application.utility.release_parsing import (
+    in_season_folder,
+    is_date_named,
     is_video_file,
     loose_episode_candidates,
     movie_titles,
@@ -61,9 +63,10 @@ class ReleaseFileMatcher:
     at is always re-derived from its season, which is what repairs a pack that was
     mapped entirely onto the grabbing request.
 
-    A file named after its broadcast date and no episode number is matched by
-    that date, and only when exactly one episode aired on it. Such a file is never
-    numbered by counting on from its neighbours, nor do they count on from it.
+    A file named after a date, with no episode number spelled out, is matched by
+    that date alone, and only when exactly one episode aired on it. Such a file is
+    never numbered by counting on from its neighbours, nor do they count on from
+    it, on this run or a later one.
     """
 
     def autocomplete(
@@ -122,12 +125,13 @@ class ReleaseFileMatcher:
         return updates
 
     def needs_air_dates(self, files: Sequence[ReleaseFileRecord]) -> bool:
-        """Whether any file still without an episode is named after a date."""
+        """Whether any file still without an episode can only be matched by date."""
 
         return any(
             not file.ignored
             and is_video_file(file.name)
             and (file.mapping is None or file.mapping.episode is None)
+            and is_date_named(file.name, file.path)
             and parse_air_date(file.name, file.path) is not None
             for file in files
         )
@@ -156,13 +160,16 @@ class ReleaseFileMatcher:
     def _is_episode_file(self, file: ReleaseFileRecord) -> bool:
         """Report whether a file names an episode outright.
 
-        Such a file belongs to a season even when no request covers it, so it
-        must not fall through to the movie pass. A lone season number is not
-        enough: it is just as likely to be part of a title ("Ocean's 8").
+        So does a dated file in a season folder. Such a file belongs to a season
+        even when no request covers it, so it must not fall through to the movie
+        pass. A lone season number is not enough: it is just as likely to be part
+        of a title ("Ocean's 8").
         """
 
         parsed = parse_episode(file.name, file.path)
-        return parsed.season is not None and parsed.episode is not None
+        if parsed.season is not None and parsed.episode is not None:
+            return True
+        return is_date_named(file.name, file.path) and in_season_folder(file.name, file.path)
 
     def _title_numbers(
         self,
@@ -178,7 +185,9 @@ class ReleaseFileMatcher:
 
         by_directory: dict[str, list[set[int]]] = {}
         for file in files:
-            if not is_video_file(file.name):
+            # The numbers of a dated name are never read, so they say nothing
+            # about which numbers belong to the title.
+            if not is_video_file(file.name) or is_date_named(file.name, file.path):
                 continue
             directory = os.path.dirname(file.path or file.name)
             stem = os.path.splitext(os.path.basename(file.path or file.name))[0]
@@ -221,14 +230,12 @@ class ReleaseFileMatcher:
 
         season = self._first_of(mapping.season if mapping else None, parsed.season, hint)
 
-        # A number in the name always outranks the date.
-        aired_on = parse_air_date(file.name, file.path)
-        if (
-            aired_on is not None
-            and parsed.episode is None
-            and (mapping is None or mapping.episode is None)
-        ):
-            return self._resolve_by_date(mapping, season, air_dates.get(aired_on, ()), requests)
+        # A number spelled out in the name always outranks the date.
+        date_named = is_date_named(file.name, file.path)
+        if date_named and (mapping is None or mapping.episode is None):
+            aired_on = parse_air_date(file.name, file.path)
+            aired = air_dates.get(aired_on, ()) if aired_on else ()
+            return self._resolve_by_date(mapping, season, aired, requests)
 
         if season is None:
             return None
@@ -242,8 +249,10 @@ class ReleaseFileMatcher:
         if episode is None:
             return None
 
-        context.seasons[directory] = season
-        context.episodes[(directory, season)] = episode
+        # A file matched by date on an earlier run seeds no neighbour either.
+        if not date_named:
+            context.seasons[directory] = season
+            context.episodes[(directory, season)] = episode
 
         request = by_season.get(season)
         if request is None:

@@ -104,6 +104,13 @@ _DATE_PATTERN = re.compile(
     r")(?!\d)"
 )
 
+# A folder named after a season: ``Season 2``, ``S02`` or the Russian word for season
+# with a number. The apostrophe guard keeps titles such as ``Ocean's 8`` from counting.
+_SEASON_FOLDER_PATTERN = re.compile(
+    r"(?<![^\W_])(?:(?:season|series|saison|temporada|\u0441\u0435\u0437\u043e\u043d)[\s._-]*\d|(?<!')s\d)",
+    re.I,
+)
+
 _NATURAL_SPLIT_PATTERN = re.compile(r"(\d+)")
 
 _YEAR_PATTERN = re.compile(r"(?<!\d)(?P<year>(?:19|20)\d{2})(?!\d)")
@@ -211,6 +218,9 @@ def parse_episode(
     multi-season packs are laid out (``Season 02/Show - 05.mkv``). ``name`` may
     itself be a relative path, as torrent file listings usually are.
 
+    A name carrying a date gives an episode only when it spells one out
+    (``S01E02``, ``1x02``, ``E02``): its bare numbers are never read.
+
     A bare number is only read as the episode once the season is settled, since
     on its own it is as likely to be part of the title. ``season_hint`` lets a
     caller that knows the season from elsewhere unlock that reading for names
@@ -228,9 +238,10 @@ def parse_episode(
         return ParsedEpisode()
 
     # A date is not a source of numbers: ``12.12.2026`` is not episode 12.
-    stem = _strip_dates(os.path.splitext(segments[-1])[0])
+    raw_stem = os.path.splitext(segments[-1])[0]
+    stem = _strip_dates(raw_stem)
+    dated = stem != raw_stem
     directories = _segments(path)[:-1] if path else segments[:-1]
-    dated = parse_air_date(name, path) is not None
 
     season, episode = _match_pair(stem)
     if season is not None and episode is not None:
@@ -243,10 +254,28 @@ def parse_episode(
 
     if episode is None:
         episode = _match_episode(stem)
-    if episode is None and (season is not None or season_hint is not None):
-        episode = _match_loose_episode(stem, ignore_title_numbers, dated=dated)
+    if episode is None and not dated and (season is not None or season_hint is not None):
+        episode = _match_loose_episode(stem, ignore_title_numbers)
 
     return _validated(season, episode)
+
+
+def is_date_named(name: str, path: str | None = None) -> bool:
+    """Whether a file name carries a date and spells out no episode number."""
+
+    segments = _segments(path or name)
+    if not segments:
+        return False
+
+    stem = os.path.splitext(segments[-1])[0]
+    return _strip_dates(stem) != stem and parse_episode(name, path).episode is None
+
+
+def in_season_folder(name: str, path: str | None = None) -> bool:
+    """Whether any folder around the file is named after a season."""
+
+    directories = _segments(path or name)[:-1]
+    return any(_SEASON_FOLDER_PATTERN.search(directory) for directory in directories)
 
 
 def parse_seasons(path: str) -> set[int]:
@@ -309,21 +338,17 @@ def loose_episode_candidates(stem: str) -> set[int]:
 def _match_loose_episode(
     stem: str,
     ignore_title_numbers: frozenset[int] = frozenset(),
-    *,
-    dated: bool = False,
 ) -> int | None:
     """Read a bare number as the episode, but only when it is unambiguous.
 
     A number every sibling file repeats is title text, not an episode: discount it,
     but only if doing so leaves something, since a genuinely single-episode name
-    that happens to match must still resolve. A dated name is the exception: its
-    date already tells the episode apart, so title text is never read as one.
+    that happens to match must still resolve.
     """
 
     candidates = loose_episode_candidates(stem)
     if ignore_title_numbers:
-        remaining = candidates - ignore_title_numbers
-        candidates = remaining if dated else remaining or candidates
+        candidates = candidates - ignore_title_numbers or candidates
     if len(candidates) != 1:
         return None
     episode = candidates.pop()
@@ -381,6 +406,8 @@ def _validated(season: int | None, episode: int | None) -> ParsedEpisode:
 __all__ = [
     "VIDEO_EXTENSIONS",
     "ParsedEpisode",
+    "in_season_folder",
+    "is_date_named",
     "is_video_file",
     "loose_episode_candidates",
     "movie_titles",

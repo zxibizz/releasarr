@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Episodes named by their air date are matched.** A file such as `Show (05.12.2026).mkv`, with
   no episode number, is mapped to the episode Sonarr lists as aired on that day, when there is
-  exactly one. An episode number in the name still wins. The day and month of a full date are no
-  longer read as an episode number: `12.12.2026` used to give episode 12.
+  exactly one. An episode number spelled out in the name (`S01E05`, `1x05`, `E05`) still wins.
+  Bare numbers in a dated name are no longer read as episodes: `12.12.2026` used to give episode
+  12, and `Show 2 (05.12.2026)` or `Show - 05 (12.12.2026)` are now matched by date only. Files
+  matched by date are not counted on from when numbering their neighbours.
 
 ## [0.17.2] - 2026-12-12
 
