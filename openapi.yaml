@@ -925,9 +925,10 @@ paths:
           description: |
             Search only this indexer, as listed by `/releases/search/indexers`.
             Nothing else waits on the answer, so the indexer gets a longer
-            timeout (`prowlarr_indexer_search_timeout`) and a timeout is not
-            retried. An indexer that is not enabled for search is reported in
-            `failed_indexers` rather than rejected.
+            timeout (`prowlarr_indexer_search_timeout`, 45s). Without it, all
+            indexers are searched and the answer comes within 50s. A timeout is
+            not retried either way. An indexer that is not enabled for search is
+            reported in `failed_indexers` rather than rejected.
       responses:
         '200':
           description: Release source search results.

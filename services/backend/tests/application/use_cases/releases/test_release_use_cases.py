@@ -1758,6 +1758,88 @@ async def test_search_release_sources_gives_each_indexer_40_seconds_by_default()
 
 
 @pytest.mark.asyncio
+async def test_search_release_sources_ends_the_fan_out_at_its_deadline() -> None:
+    """Slow indexers, queued ones included, are cut off; the answered ones are kept."""
+
+    directory = FakeIndexerDirectory([_indexer(number, f"I{number}") for number in range(1, 7)])
+    search_service = FakePerIndexerSearchService(
+        results_by_indexer={1: [_result("one", seeders=2)], 2: [_result("two", seeders=1)]},
+        hangs=frozenset({3, 4, 5, 6}),
+        hang_seconds=10,
+    )
+    use_case = SearchReleaseSourcesUseCase(
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        concurrency=2,
+        timeout_seconds=10,
+        search_deadline_seconds=0.3,
+        min_attempt_seconds=0.05,
+    )
+
+    response = await asyncio.wait_for(
+        use_case.execute(SearchReleaseSourcesCommand(query="test")), timeout=2
+    )
+
+    assert [result.release_id for result in response.results] == ["one", "two"]
+    assert [failure.indexer_id for failure in response.failed_indexers] == [3, 4, 5, 6]
+    assert {failure.reason for failure in response.failed_indexers} == {"search deadline reached"}
+    assert search_service.calls == [1, 2, 3, 4]
+
+
+@pytest.mark.asyncio
+async def test_search_release_sources_cuts_a_retry_to_the_time_left() -> None:
+    directory = FakeIndexerDirectory([_indexer(1, "Flaky")])
+    search_service = FakePerIndexerSearchService(
+        errors_by_indexer={1: ReleaseSearchUnavailableError("boom")},
+        hangs=frozenset({1}),
+        hang_seconds=0.3,
+    )
+    use_case = SearchReleaseSourcesUseCase(
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        timeout_seconds=10,
+        retries=1,
+        search_deadline_seconds=0.5,
+        min_attempt_seconds=0.05,
+    )
+
+    response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
+
+    assert search_service.calls == [1, 1]
+    first, second = search_service.timeouts
+    assert first is not None and second is not None
+    assert first <= 0.5
+    assert second <= 0.2
+    assert response.failed_indexers[0].reason == "search deadline reached"
+
+
+@pytest.mark.asyncio
+async def test_search_release_sources_does_not_retry_past_the_deadline() -> None:
+    directory = FakeIndexerDirectory([_indexer(1, "Flaky")])
+    search_service = FakePerIndexerSearchService(
+        errors_by_indexer={1: ReleaseSearchUnavailableError("boom")},
+        hangs=frozenset({1}),
+        hang_seconds=0.2,
+    )
+    use_case = SearchReleaseSourcesUseCase(
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        timeout_seconds=10,
+        retries=2,
+        search_deadline_seconds=0.5,
+        min_attempt_seconds=0.4,
+    )
+
+    response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
+
+    assert search_service.calls == [1]
+    assert response.failed_indexers[0].reason == "boom"
+
+
+@pytest.mark.asyncio
 async def test_search_release_sources_skips_disabled_and_non_search_indexers() -> None:
     directory = FakeIndexerDirectory(
         [

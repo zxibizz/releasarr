@@ -231,13 +231,20 @@ every search. Each indexer instead gets its own timeout and retry budget:
 | Per-indexer timeout | `40.0`s | `RELEASARR_PROWLARR_SEARCH_TIMEOUT` |
 | Retries per indexer | `1` | `RELEASARR_PROWLARR_SEARCH_RETRIES` |
 | Concurrent indexers | `5` | `RELEASARR_PROWLARR_SEARCH_CONCURRENCY` |
+| Whole fan-out deadline | `50.0`s | not configurable |
 
 Retries live in the use case, not `BaseHttpClient`: `ProwlarrReleaseSearchService.search()` calls
 `BaseHttpClient.request(..., retries=0)`, so a use-case-level retry never becomes a
 client-level retry on top of it. Results from every indexer that answered are merged and
 re-sorted by seeders. A timeout is not retried, since Prowlarr is still working on the first
 attempt; a `ReleaseSearchUnavailableError` is. Indexers that time out or exhaust their retries are reported back as `failed_indexers` on `ReleaseSearchResponse`
-rather than failing the whole search. `list_indexers()` itself failing (Prowlarr unreachable)
+rather than failing the whole search.
+
+The fan-out as a whole ends 50s after the indexers start being queried (`list_indexers()` is not
+counted). Waiting for a concurrency slot counts against it, and each attempt, retries included,
+gets the per-indexer timeout or the time left, whichever is shorter; with under 1s left no attempt
+starts. An indexer cut off this way is in `failed_indexers` with `search deadline reached` (or its
+last error, if only the retry was skipped). `list_indexers()` itself failing (Prowlarr unreachable)
 still fails the request with a 502 — there is no per-indexer list to fall back to.
 
 The UI does not wait for that merged answer. It asks `GET /releases/search/indexers`

@@ -32,6 +32,11 @@ DEFAULT_TIMEOUT_SECONDS = 40.0
 DEFAULT_INDEXER_TIMEOUT_SECONDS = 45.0
 DEFAULT_RETRIES = 1
 DEFAULT_CONCURRENCY = 5
+# A fan-out answers within this long, under the 55s an API client waits.
+DEFAULT_SEARCH_DEADLINE_SECONDS = 50.0
+# With less than this left before the deadline an attempt is not worth starting.
+DEFAULT_MIN_ATTEMPT_SECONDS = 1.0
+DEADLINE_REASON = "search deadline reached"
 
 
 async def _searchable_indexers(directory: IndexerDirectory) -> list[IndexerRecord]:
@@ -81,6 +86,13 @@ class SearchReleaseSourcesUseCase:
     only double the wait and the load on the tracker. Other failures get
     ``retries`` more attempts. Scoped to one indexer, nothing else waits on the
     answer, so the search gets ``indexer_timeout_seconds``.
+
+    A fan-out also has one deadline for all of it, ``search_deadline_seconds``
+    from the moment the indexers start being queried: waiting for a concurrency
+    slot counts against it, and each attempt gets ``timeout_seconds`` or what is
+    left, whichever is shorter. An indexer the deadline cuts off, or leaves less
+    than ``min_attempt_seconds`` for, is reported as failed and the rest are
+    returned. A search scoped to one indexer has no such deadline.
     """
 
     def __init__(
@@ -93,6 +105,8 @@ class SearchReleaseSourcesUseCase:
         indexer_timeout_seconds: float = DEFAULT_INDEXER_TIMEOUT_SECONDS,
         retries: int = DEFAULT_RETRIES,
         concurrency: int = DEFAULT_CONCURRENCY,
+        search_deadline_seconds: float = DEFAULT_SEARCH_DEADLINE_SECONDS,
+        min_attempt_seconds: float = DEFAULT_MIN_ATTEMPT_SECONDS,
         logger: Logger | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -103,6 +117,8 @@ class SearchReleaseSourcesUseCase:
         self._indexer_timeout_seconds = indexer_timeout_seconds
         self._retries = retries
         self._concurrency = concurrency
+        self._search_deadline_seconds = search_deadline_seconds
+        self._min_attempt_seconds = min_attempt_seconds
         self._logger = logger or get_logger(LogComponent.USECASE_RELEASE_SEARCH)
         self._clock = clock or (lambda: datetime.now(UTC))
 
@@ -132,6 +148,7 @@ class SearchReleaseSourcesUseCase:
                 queryable.append(indexer)
 
         semaphore = asyncio.Semaphore(self._concurrency)
+        deadline = asyncio.get_running_loop().time() + self._search_deadline_seconds
         outcomes = await asyncio.gather(
             *(
                 self._search_one(
@@ -139,6 +156,7 @@ class SearchReleaseSourcesUseCase:
                     command,
                     semaphore,
                     timeout_seconds=self._timeout_seconds,
+                    deadline=deadline,
                 )
                 for indexer in queryable
             )
@@ -248,34 +266,57 @@ class SearchReleaseSourcesUseCase:
         semaphore: asyncio.Semaphore,
         *,
         timeout_seconds: float,
+        deadline: float | None = None,
     ) -> ReleaseSearchResults | IndexerSearchFailureDTO:
-        last_reason = "unknown error"
+        """Search one indexer; ``deadline`` is on the event loop's clock."""
+        loop = asyncio.get_running_loop()
+        last_reason = DEADLINE_REASON
         attempts = 0
-        async with semaphore:
-            for _attempt in range(self._retries + 1):
-                attempts += 1
-                try:
-                    # The provider's own HTTP timeout would otherwise cut a
-                    # deadline longer than it short.
-                    results = await asyncio.wait_for(
-                        self._search_service.search(
-                            command.query,
-                            request_id=command.request_id,
-                            indexer_id=indexer.indexer_id,
-                            timeout_seconds=timeout_seconds,
-                        ),
-                        timeout=timeout_seconds,
-                    )
-                    if command.user_id is not None:
-                        self._found_releases.remember(
-                            command.user_id, command.request_id, results.results
+        # The last moment an attempt may still start.
+        cutoff = None if deadline is None else deadline - self._min_attempt_seconds
+        try:
+            async with asyncio.timeout_at(cutoff):
+                await semaphore.acquire()
+        except TimeoutError:
+            pass
+        else:
+            try:
+                for _attempt in range(self._retries + 1):
+                    budget = timeout_seconds
+                    if deadline is not None:
+                        remaining = deadline - loop.time()
+                        if remaining < self._min_attempt_seconds:
+                            break
+                        budget = min(timeout_seconds, remaining)
+                    attempts += 1
+                    try:
+                        # The provider's own HTTP timeout would otherwise cut a
+                        # deadline longer than it short.
+                        results = await asyncio.wait_for(
+                            self._search_service.search(
+                                command.query,
+                                request_id=command.request_id,
+                                indexer_id=indexer.indexer_id,
+                                timeout_seconds=budget,
+                            ),
+                            timeout=budget,
                         )
-                    return results
-                except TimeoutError:
-                    last_reason = f"timed out after {timeout_seconds}s"
-                    break
-                except ReleaseSearchUnavailableError as exc:
-                    last_reason = str(exc)
+                        if command.user_id is not None:
+                            self._found_releases.remember(
+                                command.user_id, command.request_id, results.results
+                            )
+                        return results
+                    except TimeoutError:
+                        last_reason = (
+                            DEADLINE_REASON
+                            if budget < timeout_seconds
+                            else f"timed out after {timeout_seconds}s"
+                        )
+                        break
+                    except ReleaseSearchUnavailableError as exc:
+                        last_reason = str(exc)
+            finally:
+                semaphore.release()
 
         self._logger.warning(
             "Indexer search failed",
