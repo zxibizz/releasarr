@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-12
+
 ### Changed
 
 - **A release search waits 40 seconds for each indexer, up from 10.** Slow trackers were reported
@@ -366,7 +368,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.2
 [0.17.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.1
 [0.17.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.0
 [0.16.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.2
