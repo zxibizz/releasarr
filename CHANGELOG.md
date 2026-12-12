@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-12
+
+### Fixed
+
+- **Every write to a release reads it under a lock first.** Deleting, unlinking, file mapping and
+  file sync each read the release before changing it, so a link committed meanwhile is not
+  cascaded away, and writes to the same release queue in one order.
+- **Deleting or replacing a release removes the torrent it has at that moment.** A re-grab may
+  have changed the torrent since the release was read, and the requests it serves are settled
+  against what it is then.
+
 ## [0.16.0] - 2026-12-11
 
 ### Security
@@ -311,7 +322,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.1
 [0.16.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.16.0
 [0.15.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.15.0
 [0.14.3]: https://github.com/zxibizz/releasarr/releases/tag/v0.14.3
