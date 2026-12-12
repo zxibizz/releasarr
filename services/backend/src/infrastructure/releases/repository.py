@@ -28,7 +28,12 @@ from src.application.utility.magnet import parse_magnet
 from src.db.datetimes import as_utc
 from src.db.repository import BaseSqlAlchemyRepository, Filter
 from src.domain import models
-from src.domain.enums import MediaRequestStatus, ReleaseStatus, RequestWarningCode
+from src.domain.enums import (
+    MediaRequestStatus,
+    ReleaseFileSkipReason,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 
 
 @dataclass(slots=True)
@@ -103,6 +108,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 search_query=data.search_query,
                 grabbed_by_user_id=data.grabbed_by_user_id,
                 torrent_added=data.torrent_added,
+                keep_existing_files=data.keep_existing_files,
             )
             release_model.requests = []
             session.add(release_model)
@@ -278,6 +284,14 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 if mapping is None:
                     self._clear_mapping(file)
                 else:
+                    if (file.mapping_type, file.mapped_request_id, file.season, file.episode) != (
+                        mapping.mapping_type,
+                        mapping.request_id,
+                        mapping.season,
+                        mapping.episode,
+                    ):
+                        # It was left out for where it pointed until now.
+                        file.skip_reason = None
                     file.mapping_type = mapping.mapping_type
                     file.mapped_request_id = mapping.request_id
                     file.mapped_request_title = mapping.request_title
@@ -320,6 +334,23 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 file.imported_target_id = update.last_import.target_id
                 file.imported_arr_file_id = update.last_import.arr_file_id
                 file.imported_size_bytes = update.last_import.size_bytes
+            await session.flush()
+
+    async def set_file_skip_reasons(
+        self,
+        release_id: str,
+        reasons: dict[str, ReleaseFileSkipReason | None],
+    ) -> None:
+        if not reasons:
+            return
+
+        async with self.db.transaction() as session:
+            release = await self._load_locked(session, release_id, with_requests=False)
+            if release is None:
+                return
+            for file in release.files:
+                if file.id in reasons:
+                    file.skip_reason = reasons[file.id]
             await session.flush()
 
     async def sync_release_files(
@@ -448,6 +479,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
         file.season = None
         file.episode = None
         file.mapped_freely = False
+        file.skip_reason = None
 
     async def _load_requests(
         self,
@@ -520,6 +552,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             missing_since=as_utc(release.missing_since),
             grabbed_by_user_id=release.grabbed_by_user_id,
             torrent_added=release.torrent_added,
+            keep_existing_files=release.keep_existing_files,
         )
 
     def _to_file_record(self, file: models.ReleaseFile) -> ReleaseFileRecord:
@@ -552,6 +585,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             ignored=file.ignored,
             mapped_freely=file.mapped_freely,
             last_import=last_import,
+            skip_reason=ReleaseFileSkipReason(file.skip_reason) if file.skip_reason else None,
         )
 
 

@@ -49,6 +49,7 @@ def _file_record_to_dto(record: ReleaseFileRecord) -> ReleaseFileDTO:
         path=record.path,
         request_mapping=mapping_to_dto(record.mapping),
         ignored=record.ignored,
+        skip_reason=record.skip_reason,
     )
 
 
@@ -89,6 +90,7 @@ def record_to_dto(
         info_url=record.info_url,
         published_at=record.published_at,
         warnings=[_warning_to_dto(warning) for warning in warnings],
+        keep_existing_files=record.keep_existing_files,
     )
 
 

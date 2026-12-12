@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from src.domain.enums import ReleaseStatus, RequestWarningCode
+from src.domain.enums import ReleaseFileSkipReason, ReleaseStatus, RequestWarningCode
 
 
 @dataclass(slots=True)
@@ -41,6 +41,7 @@ class ReleaseFileDTO:
     path: str
     request_mapping: ReleaseFileMappingDTO | None
     ignored: bool = False
+    skip_reason: ReleaseFileSkipReason | None = None
 
 
 @dataclass(slots=True)
@@ -65,6 +66,7 @@ class ReleaseDTO:
     info_url: str | None = None
     published_at: datetime | None = None
     warnings: list[ReleaseWarningDTO] = field(default_factory=list)
+    keep_existing_files: bool = False
 
 
 @dataclass(slots=True)

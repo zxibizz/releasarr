@@ -1414,6 +1414,8 @@ export interface components {
              */
             published_date?: string | null;
             warnings: components["schemas"]["ReleaseWarning"][];
+            /** @description Chosen when the release was added: an import leaves alone every episode or movie the library already has a file for. It stays through a re-grab. */
+            keep_existing_files?: boolean;
         };
         ReleaseFile: {
             id: string;
@@ -1424,6 +1426,11 @@ export interface components {
             request_mapping?: components["schemas"]["FileRequestMapping"];
             /** @description A human ruled this file out, for example an extra or an alternate cut. It carries no mapping and automapping never fills it in. */
             ignored?: boolean;
+            /**
+             * @description Why the last import left this mapped file out. `already_in_library`: the release has `keep_existing_files` and the library had a file for the episode or movie. Null for a file not left out, or not yet looked at by an import.
+             * @enum {string|null}
+             */
+            skip_reason?: "already_in_library" | null;
         };
         /** @description What one on-demand check of a request's releases did. `statuses_updated` counts the releases whose live stats moved, `regrabbed` the ones the indexer had replaced and which were therefore downloaded again. */
         ReleaseRefreshResponse: {
@@ -1687,6 +1694,8 @@ export interface components {
         AddReleaseRequest: {
             magnet_link: string;
             request_ids: string[];
+            /** @description Import only what the library lacks: a file for an episode or movie that already has one at import time is left out. False when omitted. */
+            keep_existing_files?: boolean;
         };
         ReleaseSearchResult: {
             release_id: string;
@@ -1753,6 +1762,8 @@ export interface components {
         ReleaseDownloadRequest: {
             release_id: string;
             existing_releases?: components["schemas"]["ExistingReleasesAction"];
+            /** @description Import only what the library lacks: a file for an episode or movie that already has one at import time is left out. False when omitted. */
+            keep_existing_files?: boolean;
         };
         /** @description Exactly one of the two fields must be supplied. */
         ManualReleaseRequest: {
@@ -1761,6 +1772,8 @@ export interface components {
             /** @description Base64-encoded contents of a `.torrent` file. */
             torrent_file_base64?: string | null;
             existing_releases?: components["schemas"]["ExistingReleasesAction"];
+            /** @description Import only what the library lacks: a file for an episode or movie that already has one at import time is left out. False when omitted. */
+            keep_existing_files?: boolean;
         };
         MediaSearchResult: {
             type: components["schemas"]["MediaType"];

@@ -450,3 +450,19 @@ async def test_manual_grab_replace_deletes_exclusive_release() -> None:
 
     assert existing.id not in repository.releases
     assert download_service.deleted == [existing.info_hash]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep", [False, True])
+async def test_a_hand_supplied_release_stores_whether_to_keep_existing_files(keep: bool) -> None:
+    repository = FakeReleaseRepository()
+    use_case = build_use_case(repository, FakeDownloadService())
+
+    await use_case.execute(
+        QueueManualReleaseCommand(
+            request_id=REQUEST_ID, magnet_link=MAGNET, keep_existing_files=keep
+        )
+    )
+
+    assert repository.last_created is not None
+    assert repository.last_created.keep_existing_files is keep

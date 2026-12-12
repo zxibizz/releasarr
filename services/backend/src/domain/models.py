@@ -231,6 +231,11 @@ class Release(Base):
     # reappears. The release sync fails an in-flight release once this is older
     # than the configured grace period.
     missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Chosen when the release was grabbed: an import leaves alone every episode
+    # or movie the library already has a file for. It outlives a re-grab.
+    keep_existing_files: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
     export_failures_count: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -346,6 +351,9 @@ class ReleaseFile(Base):
     mapped_freely: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )
+    # Why the last export left the file out, a ``ReleaseFileSkipReason``. A plain
+    # string so that a new reason needs no change of a Postgres enum type.
+    skip_reason: Mapped[str | None] = mapped_column(String(32))
     # The latest import of this file: the Sonarr episode or Radarr movie it went
     # to, the file the arr made of it, and the download's size at the time. All
     # three are set together or not at all. An export skips a file whose three

@@ -366,6 +366,7 @@ def _dto_to_release(dto: ReleaseDTO) -> Release:
         info_url=dto.info_url,
         published_date=dto.published_at,
         warnings=[_dto_to_warning(warning_dto) for warning_dto in dto.warnings],
+        keep_existing_files=dto.keep_existing_files,
     )
 
 
@@ -386,6 +387,7 @@ def _dto_to_file(file_dto: ReleaseFileDTO) -> ReleaseFile:
         path=file_dto.path,
         request_mapping=_dto_to_file_mapping(file_dto.request_mapping),
         ignored=file_dto.ignored,
+        skip_reason=file_dto.skip_reason,
     )
 
 
@@ -612,6 +614,7 @@ async def create_release(
         request_ids=list(payload.request_ids),
         user_id=principal.user.id,
         scope=scope,
+        keep_existing_files=payload.keep_existing_files,
     )
     try:
         dto = await create_use_case.execute(command)
@@ -787,6 +790,7 @@ async def queue_release_download(
         user_id=principal.user.id,
         scope=principal.change_scope,
         existing_releases=_existing_releases_action(payload.existing_releases),
+        keep_existing_files=payload.keep_existing_files,
     )
     dto = await queue_use_case.execute(command)
     if dto.location:
@@ -815,6 +819,7 @@ async def queue_manual_release(
         user_id=principal.user.id,
         scope=principal.change_scope,
         existing_releases=_existing_releases_action(payload.existing_releases),
+        keep_existing_files=payload.keep_existing_files,
     )
     try:
         dto = await manual_use_case.execute(command)

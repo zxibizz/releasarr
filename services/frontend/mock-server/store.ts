@@ -130,11 +130,13 @@ type NewReleasePayload = {
   name?: string;
   quality?: string;
   source?: string;
+  keep_existing_files?: boolean;
 };
 
 type QueueDownloadPayload = {
   requestId: string;
   releaseId: string;
+  keepExistingFiles?: boolean;
 };
 
 type UpdateFileMappingPayload = {
@@ -810,6 +812,7 @@ export class MockStore {
       torrent_source: payload.source ?? 'manual',
       quality: payload.quality ?? 'unknown',
       warnings: [],
+      keep_existing_files: Boolean(payload.keep_existing_files),
     };
 
     releases.unshift(newRelease);
@@ -881,6 +884,7 @@ export class MockStore {
       info_url: candidate.info_url ?? null,
       published_date: candidate.publish_date ?? null,
       warnings: [],
+      keep_existing_files: Boolean(payload.keepExistingFiles),
     };
 
     releases.unshift(newRelease);

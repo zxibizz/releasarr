@@ -1951,3 +1951,49 @@ async def test_replace_removes_the_torrent_the_release_has_when_it_is_deleted() 
 
     assert download_service.deleted == ["regrabbed-hash"]
     recompute_state.execute.assert_awaited_once_with(["req-1"])
+
+
+@pytest.mark.asyncio
+async def test_create_release_stores_the_wish_to_keep_existing_files() -> None:
+    repository = FakeReleaseRepository()
+
+    await build_create_release_use_case(repository).execute(
+        CreateReleaseCommand(magnet_link=MAGNET, request_ids=["req-1"], keep_existing_files=True)
+    )
+
+    assert repository.last_created is not None
+    assert repository.last_created.keep_existing_files is True
+
+
+@pytest.mark.asyncio
+async def test_queue_release_download_stores_the_wish_to_keep_existing_files() -> None:
+    repository = FakeReleaseRepository()
+    candidate = ReleaseSearchResultRecord(
+        release_id="candidate-1",
+        release_name="Candidate Release",
+        size="1 GB",
+        magnet_link=MAGNET,
+        torrent_file_url=None,
+        info_url=None,
+        seeders=1,
+        leechers=0,
+        quality="1080p",
+        source="indexer",
+        request_id="req-1",
+    )
+    search_service = FakeSearchService(
+        ReleaseSearchResults(results=[candidate], query="query", total_results=1)
+    )
+    use_case = build_queue_download_use_case(repository, FakeDownloadService(), search_service)
+
+    await use_case.execute(
+        QueueReleaseDownloadCommand(
+            user_id="user-1",
+            request_id="req-1",
+            release_id="candidate-1",
+            keep_existing_files=True,
+        )
+    )
+
+    assert repository.last_created is not None
+    assert repository.last_created.keep_existing_files is True

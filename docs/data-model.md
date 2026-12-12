@@ -150,6 +150,11 @@ Live stats, refreshed by `release_sync`: `status`, `progress`, `download_speed`,
 Export bookkeeping: `last_exported_info_hash`, `export_failures_count`.
 Client reconciliation: `missing_since`.
 Where it came from: `grabbed_by_user_id`, `torrent_added`.
+How it is imported: `keep_existing_files`.
+
+`keep_existing_files` (bool, default false) is chosen when the release is added: the import leaves
+out every file whose episode or movie already has one in the library. A re-grab does not touch it.
+See [`file-mapping.md`](../services/backend/docs/file-mapping.md#keeping-existing-files).
 
 `grabbed_by_user_id` is who added the release, and stays with it: the re-grab that replaces its
 torrent does not change it. It is not a foreign key, since the service key's user has no row, and
@@ -215,6 +220,10 @@ mapping, and the matcher skips it entirely. The flag is what tells it apart from
 has mapped yet, which automapping would otherwise fill in on the next pass.
 Replacing the releases of one request sets it on the files a shared release had for that request,
 so that automapping does not link the two again.
+
+`skip_reason` (string, nullable) is why the last export left a mapped file out; the one value is
+`already_in_library`, from `keep_existing_files`. Cleared when the file is imported after all, or
+its mapping is pointed elsewhere. A plain string, so that a new reason needs no enum migration.
 
 `mapped_freely` (bool, default false) is a mapping saved by somebody who may change any request. It
 is what lets such a mapping through to the import when the release is somebody else's grab.
@@ -461,6 +470,7 @@ Stored as their string values, not member names, via `build_enum()` in `models.p
 | `SyncJobTrigger` | `api`, `download_client`, `schedule` |
 | `RequestLogLevel` | `debug`, `info`, `warning`, `error` |
 | `UserRole` | `admin`, `user` |
+| `ReleaseFileSkipReason` | `already_in_library` |
 
 `EpisodeStatus.MISSING` is the only one of its three that is actionable: it has aired and Sonarr
 holds no file, which is exactly what a release is grabbed to fix.
@@ -492,6 +502,7 @@ one is a four-place change plus a migration.
 | `f8c2d6a4b1e9` | Add `release_files.ignored` |
 | `d7f2b4c8e610` | Add `users.failed_logins_since` |
 | `a4c8e2f6b013` | Add `releases.grabbed_by_user_id`, `releases.torrent_added` and `release_files.mapped_freely` |
+| `b6d1f4a9c027` | Add `releases.keep_existing_files` and `release_files.skip_reason` |
 
 ## The enum migration trap
 

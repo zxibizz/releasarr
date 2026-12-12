@@ -52,6 +52,7 @@ class CreateReleaseUseCase:
             source=command.source or "",
             quality=command.quality or "",
             grabbed_by_user_id=command.user_id,
+            keep_existing_files=command.keep_existing_files,
             # Registering a release queues nothing, so a torrent that turns up in
             # the client for it was added by something else.
             torrent_added=await is_known_torrent(magnet.info_hash, repository=self._repository),

@@ -349,3 +349,17 @@ finished downloading, so only an import of what is on disk now qualifies. The hi
 once per series or movie, and only for a target that holds a file; one that cannot be read
 counts as empty, so the file is imported as before.
 
+### Keeping existing files
+
+A release added with `keep_existing_files` fills gaps only: a mapped file whose episode or movie
+already has a file is left out, whoever put that file there, as though the file were `ignored`.
+It is asked at import time, of what Sonarr or Radarr holds then, so an episode that arrived after
+the grab is kept too, and one deleted since is imported. The two checks above run first: a file
+this release itself delivered counts as delivered, not as left out. A re-grab that repacks such a
+file does not replace the copy in the library.
+
+The file keeps its mapping and records `skip_reason` (`already_in_library`), which the API
+reports on it; it takes no part in the overlap warning. A Radarr that cannot be read fails the
+export of such a release, where otherwise it imports. A release with every file left out is
+marked exported, unless some file's episode is not in Sonarr yet: that one is retried, within the
+usual limit of five attempts.

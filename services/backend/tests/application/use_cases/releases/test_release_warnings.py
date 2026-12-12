@@ -17,7 +17,12 @@ from src.application.use_cases.releases.warnings import (
     RequestWarningSynchronizer,
     rows_to_release_warnings,
 )
-from src.domain.enums import MediaType, ReleaseStatus, RequestWarningCode
+from src.domain.enums import (
+    MediaType,
+    ReleaseFileSkipReason,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 from tests.fakes import UnusedReleaseRepositoryCalls, UnusedRequestWarningCalls
 
 
@@ -396,3 +401,13 @@ def test_rows_to_release_warnings_dedupes_the_same_code_across_requests() -> Non
     warnings = rows_to_release_warnings(rows)
 
     assert len(warnings) == 1
+
+
+def test_a_file_left_out_of_the_import_overlaps_nothing() -> None:
+    request = series_request("req-1")
+    kept = series_file("fb", "req-1", 1, 1)
+    kept.skip_reason = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
+    release_a = make_release("rel-a", files=[series_file("fa", "req-1", 1, 1)], requests=[request])
+    release_b = make_release("rel-b", files=[kept], requests=[request])
+
+    assert ReleaseWarningEvaluator().evaluate([release_a, release_b]) == {}

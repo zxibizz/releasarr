@@ -7,7 +7,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
-from src.domain.enums import MediaType, ReleaseStatus, RequestWarningCode
+from src.domain.enums import (
+    MediaType,
+    ReleaseFileSkipReason,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 
 # A release's source is the indexer Prowlarr attributed it to, except for
 # hand-supplied torrents, which have no indexer to go back to.
@@ -61,6 +66,8 @@ class ReleaseFileRecord:
     last_import: ReleaseFileImport | None = None
     # Whether the mapping was saved by somebody who may change any request.
     mapped_freely: bool = False
+    # Why the last export left the file out; None for one it did not.
+    skip_reason: ReleaseFileSkipReason | None = None
 
 
 @dataclass(slots=True)
@@ -125,6 +132,8 @@ class ReleaseRecord:
     # None for a release from before either was recorded.
     grabbed_by_user_id: str | None = None
     torrent_added: bool | None = None
+    # Whether an import leaves alone what the library already has a file for.
+    keep_existing_files: bool = False
 
 
 @dataclass(slots=True)
@@ -145,6 +154,8 @@ class CreateReleaseData:
     grabbed_by_user_id: str | None = None
     # Whether releasarr put the torrent in the client, rather than finding it there.
     torrent_added: bool | None = None
+    # See ``ReleaseRecord.keep_existing_files``.
+    keep_existing_files: bool = False
 
 
 @dataclass(slots=True)
@@ -341,6 +352,13 @@ class ReleaseRepository(Protocol):
         updates: list[FileImportUpdateData],
     ) -> None:
         """Store what each file's latest import delivered, for the next export to compare."""
+
+    async def set_file_skip_reasons(
+        self,
+        release_id: str,
+        reasons: dict[str, ReleaseFileSkipReason | None],
+    ) -> None:
+        """Store why an export left files out, by file id; None clears the reason."""
 
     async def sync_release_files(
         self,

@@ -9,7 +9,12 @@ from pydantic import Field
 
 from src.schemas.base import APIModel
 from src.schemas.common import PaginatedResponse
-from src.schemas.enums import ExistingReleasesAction, ReleaseStatus, RequestWarningCode
+from src.schemas.enums import (
+    ExistingReleasesAction,
+    ReleaseFileSkipReason,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 
 
 class MovieFileRequestMapping(APIModel):
@@ -39,6 +44,7 @@ class ReleaseFile(APIModel):
     path: str
     request_mapping: FileRequestMapping | None = None
     ignored: bool = False
+    skip_reason: ReleaseFileSkipReason | None = None
 
 
 class ReleaseWarning(APIModel):
@@ -69,6 +75,7 @@ class Release(APIModel):
     info_url: str | None = None
     published_date: datetime | None = Field(default=None, validation_alias="published_at")
     warnings: list[ReleaseWarning] = Field(default_factory=list)
+    keep_existing_files: bool = False
 
 
 class ReleasesResponse(PaginatedResponse):
@@ -108,6 +115,7 @@ class ReleaseFileMappingSuggestions(APIModel):
 class AddReleaseRequest(APIModel):
     magnet_link: str
     request_ids: list[str]
+    keep_existing_files: bool = False
 
 
 class ReleaseSearchResult(APIModel):
@@ -151,6 +159,7 @@ class SearchIndexersResponse(APIModel):
 class ReleaseDownloadRequest(APIModel):
     release_id: str
     existing_releases: ExistingReleasesAction | None = None
+    keep_existing_files: bool = False
 
 
 class ManualReleaseRequest(APIModel):
@@ -159,6 +168,7 @@ class ManualReleaseRequest(APIModel):
     magnet_link: str | None = None
     torrent_file_base64: str | None = None
     existing_releases: ExistingReleasesAction | None = None
+    keep_existing_files: bool = False
 
 
 __all__ = [

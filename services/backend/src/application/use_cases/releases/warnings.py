@@ -42,7 +42,9 @@ class ReleaseWarningEvaluator:
             snapshots = {snapshot.id: snapshot for snapshot in release.requests}
             for file in release.files:
                 mapping = file.mapping
-                if mapping is None or not mapping.request_id:
+                # A file left out of the import replaces nothing, so it clashes
+                # with nothing either.
+                if mapping is None or not mapping.request_id or file.skip_reason:
                     continue
                 key = self._target_key(mapping, snapshots.get(mapping.request_id))
                 if key is None:

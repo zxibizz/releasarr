@@ -44,6 +44,13 @@ class ReleaseStatus(StrEnum):
     FAILED = "failed"
 
 
+class ReleaseFileSkipReason(StrEnum):
+    """Why an export left a mapped release file out."""
+
+    # The release keeps what the library has, and the library has a file there.
+    ALREADY_IN_LIBRARY = "already_in_library"
+
+
 class RequestWarningCode(StrEnum):
     """A condition worth surfacing on a request but not worth blocking on.
 
@@ -249,6 +256,7 @@ __all__ = [
     "LogService",
     "MediaRequestStatus",
     "MediaType",
+    "ReleaseFileSkipReason",
     "ReleaseStatus",
     "RepeatRefusal",
     "RequestLogLevel",

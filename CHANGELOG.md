@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The season list says how much of a season there is.** `GET /discover/series/{tvdbId}/seasons`
   reports `aired` and `with_files` for each season of a series in the library.
+- **A release can be added to fill the gaps only.** With `keep_existing_files` (on
+  `POST /releases` and on both ways of grabbing for a request) the import leaves alone every
+  episode or movie the library already has a file for, going by what is there at import time,
+  and each file left out says so in `skip_reason`. The flag stays through a re-grab. Without
+  it nothing changes.
 
 ### Fixed
 

@@ -30,6 +30,8 @@ class CreateReleaseCommand:
     # What the caller may change: a torrent somebody else is already
     # downloading cannot be registered a second time as the caller's own.
     scope: RequestScope = field(default_factory=RequestScope.unrestricted)
+    # See ``ReleaseRecord.keep_existing_files``.
+    keep_existing_files: bool = False
 
 
 @dataclass(slots=True)
@@ -76,6 +78,7 @@ class QueueReleaseDownloadCommand:
     user_id: str
     scope: RequestScope = field(default_factory=RequestScope.unrestricted)
     existing_releases: ExistingReleasesAction | None = None
+    keep_existing_files: bool = False
 
 
 @dataclass(slots=True)
@@ -89,6 +92,7 @@ class QueueManualReleaseCommand:
     user_id: str | None = None
     scope: RequestScope = field(default_factory=RequestScope.unrestricted)
     existing_releases: ExistingReleasesAction | None = None
+    keep_existing_files: bool = False
 
 
 @dataclass(slots=True)

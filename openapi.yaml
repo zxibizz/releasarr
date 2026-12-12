@@ -3410,6 +3410,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReleaseWarning'
+        keep_existing_files:
+          type: boolean
+          description: >-
+            Chosen when the release was added: an import leaves alone every
+            episode or movie the library already has a file for. It stays
+            through a re-grab.
     ReleaseFile:
       type: object
       required: [id, name, size, path]
@@ -3430,6 +3436,15 @@ components:
           description: >-
             A human ruled this file out, for example an extra or an alternate cut.
             It carries no mapping and automapping never fills it in.
+        skip_reason:
+          type: string
+          nullable: true
+          enum: [already_in_library]
+          description: >-
+            Why the last import left this mapped file out. `already_in_library`:
+            the release has `keep_existing_files` and the library had a file for
+            the episode or movie. Null for a file not left out, or not yet
+            looked at by an import.
     ReleaseRefreshResponse:
       type: object
       required: [releases, statuses_updated, regrabbed]
@@ -3930,6 +3945,11 @@ components:
           type: array
           items:
             type: string
+        keep_existing_files:
+          type: boolean
+          description: >-
+            Import only what the library lacks: a file for an episode or movie
+            that already has one at import time is left out. False when omitted.
     ReleaseSearchResult:
       type: object
       required:
@@ -4050,6 +4070,11 @@ components:
           type: string
         existing_releases:
           $ref: '#/components/schemas/ExistingReleasesAction'
+        keep_existing_files:
+          type: boolean
+          description: >-
+            Import only what the library lacks: a file for an episode or movie
+            that already has one at import time is left out. False when omitted.
     ManualReleaseRequest:
       type: object
       description: Exactly one of the two fields must be supplied.
@@ -4064,6 +4089,11 @@ components:
           description: Base64-encoded contents of a `.torrent` file.
         existing_releases:
           $ref: '#/components/schemas/ExistingReleasesAction'
+        keep_existing_files:
+          type: boolean
+          description: >-
+            Import only what the library lacks: a file for an episode or movie
+            that already has one at import time is left out. False when omitted.
     MediaSearchResult:
       type: object
       required: [type, provider_id, title]

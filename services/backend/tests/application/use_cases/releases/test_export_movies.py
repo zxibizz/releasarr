@@ -23,7 +23,7 @@ from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.export_finished import ExportFinishedReleasesUseCase
 from src.application.use_cases.requests.state import ArrCompletion
 from src.application.utility.file_matcher import ReleaseFileMatcher
-from src.domain.enums import MediaRequestStatus, MediaType, ReleaseStatus
+from src.domain.enums import MediaRequestStatus, MediaType, ReleaseFileSkipReason, ReleaseStatus
 from tests.fakes import NO_GRABBERS
 
 MOVIE_ID = 156
@@ -112,6 +112,14 @@ class FakeReleaseRepository:
         self.mapping_updates: list[FileMappingUpdateData] = []
         self.release_updates: dict[str, object] = {}
         self.import_records: dict[str, ReleaseFileImport] = {}
+        self.skip_reasons: dict[str, ReleaseFileSkipReason | None] = {}
+
+    async def set_file_skip_reasons(
+        self,
+        release_id: str,
+        reasons: dict[str, ReleaseFileSkipReason | None],
+    ) -> None:
+        self.skip_reasons.update(reasons)
 
     async def get_finished_not_exported(self) -> list[ReleaseRecord]:
         return [self.release]
@@ -487,3 +495,61 @@ async def test_a_movie_imported_before_tracking_is_recognised_from_the_history()
     assert repository.import_records == {
         "f1": ReleaseFileImport(target_id=MOVIE_ID, arr_file_id=5, size_bytes=8_000_000_000)
     }
+
+
+def keeping_movie_release() -> ReleaseRecord:
+    release = make_release(
+        [make_file("f1", "Arrival.2016.1080p.BluRay.x264.mkv")],
+        [make_snapshot("req-1", 7, "Arrival")],
+    )
+    release.keep_existing_files = True
+    return release
+
+
+async def test_a_keeping_release_leaves_a_movie_radarr_holds_alone() -> None:
+    radarr = FakeRadarrService(has_file=True, file_id=5)
+
+    use_case, repository, _, _ = build_use_case(
+        keeping_movie_release(),
+        FakeMediaRequestRepository([make_record("req-1", 7, "Arrival")]),
+        radarr=radarr,
+    )
+    result = await use_case.execute()
+
+    assert result.succeeded == 1
+    assert radarr.imported == []
+    assert repository.skip_reasons == {"f1": ReleaseFileSkipReason.ALREADY_IN_LIBRARY}
+    assert repository.release_updates["last_exported_info_hash"] == "hash-1"
+
+
+async def test_a_keeping_release_imports_a_movie_radarr_lacks() -> None:
+    radarr = FakeRadarrService(has_file=False)
+
+    use_case, repository, _, _ = build_use_case(
+        keeping_movie_release(),
+        FakeMediaRequestRepository([make_record("req-1", 7, "Arrival")]),
+        radarr=radarr,
+    )
+    await use_case.execute()
+
+    assert len(radarr.imported) == 1
+    assert repository.skip_reasons == {}
+
+
+async def test_a_keeping_release_imports_nothing_while_radarr_cannot_be_read() -> None:
+    class UnreadableRadarr(FakeRadarrService):
+        async def get_movie(self, movie_id: int) -> MovieDetails:
+            raise RuntimeError("Radarr is down")
+
+    radarr = UnreadableRadarr()
+
+    use_case, repository, _, _ = build_use_case(
+        keeping_movie_release(),
+        FakeMediaRequestRepository([make_record("req-1", 7, "Arrival")]),
+        radarr=radarr,
+    )
+    result = await use_case.execute()
+
+    assert result.failed == 1
+    assert radarr.imported == []
+    assert repository.release_updates == {"export_failures_count": 1}

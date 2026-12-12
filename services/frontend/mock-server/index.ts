@@ -873,6 +873,7 @@ api.post('/requests/:requestId/releases/download', async (req, res) => {
     const queued = await mockStore.queueReleaseDownload({
       requestId,
       releaseId,
+      keepExistingFiles: Boolean(payload.keep_existing_files),
     });
 
     if (existingReleasesDecision === 'replace') {
@@ -946,6 +947,7 @@ api.post('/requests/:requestId/releases/manual', async (req, res) => {
       request_ids: [requestId],
       name: torrentFile ? 'Manual.Torrent.Upload.mock' : undefined,
       source: 'manual',
+      keep_existing_files: Boolean(payload.keep_existing_files),
     });
 
     if (existingReleasesDecision === 'replace') {

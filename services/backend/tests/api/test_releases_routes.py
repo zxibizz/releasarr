@@ -49,6 +49,7 @@ from src.application.use_cases.releases.dto import (
 from src.application.use_cases.releases.exceptions import (
     ExistingReleasesDecisionRequiredError,
     QbittorrentNotConfiguredError,
+    ReleaseConflictError,
     ReleaseDownloadConflictError,
     ReleaseDownloadFailedError,
     ReleaseFileNotFoundError,
@@ -56,7 +57,7 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseTorrentUnavailableError,
 )
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
-from src.domain.enums import ReleaseStatus, RequestWarningCode
+from src.domain.enums import ReleaseFileSkipReason, ReleaseStatus, RequestWarningCode
 
 API_KEY_HEADER: dict[str, str] = {}
 
@@ -888,3 +889,58 @@ async def test_refresh_request_releases_without_prowlarr_returns_503(
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "prowlarr_not_configured"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dependency", "path", "payload"),
+    [
+        (
+            _create_use_case,
+            "/releases",
+            {"magnet_link": "magnet:?xt=urn:btih:HASH", "request_ids": ["req-1"]},
+        ),
+        (_queue_download_use_case, "/requests/req-1/releases/download", {"release_id": "rel-1"}),
+        (
+            _queue_manual_use_case,
+            "/requests/req-1/releases/manual",
+            {"magnet_link": "magnet:?xt=urn:btih:HASH"},
+        ),
+    ],
+)
+async def test_every_way_of_adding_a_release_takes_keep_existing_files(
+    api_client: AsyncClient, dependency: Any, path: str, payload: dict[str, Any]
+) -> None:
+    commands: list[Any] = []
+
+    class Capturing:
+        async def execute(self, command):
+            commands.append(command)
+            raise ReleaseConflictError("rel-1")
+
+    with override_dependency(dependency, Capturing()):
+        await api_client.post(path, headers=API_KEY_HEADER, json=payload)
+        await api_client.post(
+            path, headers=API_KEY_HEADER, json={**payload, "keep_existing_files": True}
+        )
+
+    assert [command.keep_existing_files for command in commands] == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_a_release_says_which_files_were_left_out_and_why(api_client: AsyncClient) -> None:
+    release = make_release_dto()
+    release.keep_existing_files = True
+    release.files[0].skip_reason = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
+    page = ReleasesPageDTO(releases=[release], total=1, page=1, per_page=20)
+
+    class FakeList:
+        async def execute(self, options):
+            return page
+
+    with override_dependency(_list_use_case, FakeList()):
+        response = await api_client.get("/releases", headers=API_KEY_HEADER)
+
+    payload = response.json()["releases"][0]
+    assert payload["keep_existing_files"] is True
+    assert payload["files"][0]["skip_reason"] == "already_in_library"

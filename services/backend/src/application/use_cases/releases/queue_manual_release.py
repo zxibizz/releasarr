@@ -133,6 +133,7 @@ class QueueManualReleaseUseCase:
                     files=files,
                     grabbed_by_user_id=command.user_id,
                     torrent_added=torrent_added,
+                    keep_existing_files=command.keep_existing_files,
                 )
             )
         except ValueError as exc:
