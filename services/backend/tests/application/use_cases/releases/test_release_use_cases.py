@@ -1725,6 +1725,39 @@ async def test_search_release_sources_counts_timeout_as_failure() -> None:
 
 
 @pytest.mark.asyncio
+async def test_search_release_sources_does_not_retry_a_timeout() -> None:
+    directory = FakeIndexerDirectory([_indexer(1, "Slow")])
+    search_service = FakePerIndexerSearchService(hangs=frozenset({1}), hang_seconds=0.05)
+    use_case = SearchReleaseSourcesUseCase(
+        search_service,
+        found_releases=FoundReleases(),
+        directory=directory,
+        timeout_seconds=0.01,
+        retries=2,
+    )
+
+    response = await use_case.execute(SearchReleaseSourcesCommand(query="test"))
+
+    assert search_service.calls == [1]
+    assert len(response.failed_indexers) == 1
+    assert "timed out after 0.01s" in response.failed_indexers[0].reason
+
+
+@pytest.mark.asyncio
+async def test_search_release_sources_gives_each_indexer_40_seconds_by_default() -> None:
+    directory = FakeIndexerDirectory([_indexer(1, "Alpha")])
+    search_service = FakePerIndexerSearchService()
+    use_case = SearchReleaseSourcesUseCase(
+        search_service, found_releases=FoundReleases(), directory=directory
+    )
+
+    await use_case.execute(SearchReleaseSourcesCommand(query="test"))
+
+    assert search_service.timeouts == [40.0]
+    assert AppSettings.model_fields["prowlarr_search_timeout"].default == 40.0
+
+
+@pytest.mark.asyncio
 async def test_search_release_sources_skips_disabled_and_non_search_indexers() -> None:
     directory = FakeIndexerDirectory(
         [

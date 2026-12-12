@@ -100,10 +100,10 @@ class AppSettings(BaseSettings):
     prowlarr_categories: tuple[int, ...] = Field(default=())
     prowlarr_timeout: float = Field(default=20.0)
 
-    # A search fans out to one request per indexer, so its own timeout is much
-    # tighter than prowlarr_timeout: a hung indexer shouldn't cost more than
-    # this budget while the rest still answer.
-    prowlarr_search_timeout: float = Field(default=10.0)
+    # A search fans out to one request per indexer, each with this budget, and a
+    # timeout is not retried. Slow trackers need 20-30s; kept under the 55s an
+    # API client waits and nginx's 60s proxy timeout.
+    prowlarr_search_timeout: float = Field(default=40.0)
     # A search the client scopes to one indexer holds up nothing else, so a
     # slow indexer gets the time it needs. Kept under nginx's 60s proxy timeout.
     prowlarr_indexer_search_timeout: float = Field(default=45.0)

@@ -228,15 +228,15 @@ every search. Each indexer instead gets its own timeout and retry budget:
 
 | Setting | Default | Env var |
 | --- | --- | --- |
-| Per-indexer timeout | `10.0`s | `RELEASARR_PROWLARR_SEARCH_TIMEOUT` |
+| Per-indexer timeout | `40.0`s | `RELEASARR_PROWLARR_SEARCH_TIMEOUT` |
 | Retries per indexer | `1` | `RELEASARR_PROWLARR_SEARCH_RETRIES` |
 | Concurrent indexers | `5` | `RELEASARR_PROWLARR_SEARCH_CONCURRENCY` |
 
 Retries live in the use case, not `BaseHttpClient`: `ProwlarrReleaseSearchService.search()` calls
 `BaseHttpClient.request(..., retries=0)`, so a use-case-level retry never becomes a
 client-level retry on top of it. Results from every indexer that answered are merged and
-re-sorted by seeders; indexers that time out or raise `ReleaseSearchUnavailableError` after
-exhausting their retries are reported back as `failed_indexers` on `ReleaseSearchResponse`
+re-sorted by seeders. A timeout is not retried, since Prowlarr is still working on the first
+attempt; a `ReleaseSearchUnavailableError` is. Indexers that time out or exhaust their retries are reported back as `failed_indexers` on `ReleaseSearchResponse`
 rather than failing the whole search. `list_indexers()` itself failing (Prowlarr unreachable)
 still fails the request with a 502 — there is no per-indexer list to fall back to.
 
@@ -245,9 +245,9 @@ The UI does not wait for that merged answer. It asks `GET /releases/search/index
 `GET /releases/search?indexer_id=...` once per indexer and shows each one's results as they
 arrive. Scoped like that, nothing else waits on the answer, so the search gets
 `RELEASARR_PROWLARR_INDEXER_SEARCH_TIMEOUT` (`45.0`s, under nginx's 60s proxy timeout) instead
-of the fan-out's, and a timeout is not retried: some indexers are slow on every query —
-Prowlarr's Anidub opens each result's page in turn, two seconds apart, about 30s a search — and
-a retry would only double the wait. Errors are still retried. The deadline is passed down as
+of the fan-out's: some indexers are slow on every query — Prowlarr's Anidub opens each result's
+page in turn, two seconds apart, about 30s a search. As in the fan-out, a timeout is not retried
+and errors are. The deadline is passed down as
 `search(..., timeout_seconds=...)`, because the client's own `RELEASARR_PROWLARR_TIMEOUT` would
 otherwise cut it short.
 

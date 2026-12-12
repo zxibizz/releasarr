@@ -28,7 +28,7 @@ from src.application.use_cases.releases.mappers import search_results_to_dto
 from src.core.logging import get_logger
 from src.domain.enums import IndexerHealth, LogComponent
 
-DEFAULT_TIMEOUT_SECONDS = 10.0
+DEFAULT_TIMEOUT_SECONDS = 40.0
 DEFAULT_INDEXER_TIMEOUT_SECONDS = 45.0
 DEFAULT_RETRIES = 1
 DEFAULT_CONCURRENCY = 5
@@ -75,10 +75,12 @@ class SearchReleaseSourcesUseCase:
     is already backing off is reported as failed without being queried at all,
     since Prowlarr will refuse it regardless.
 
-    Scoped to one indexer, nothing else waits on the answer, so the search gets
-    the longer ``indexer_timeout_seconds`` and a timeout is not retried: some
-    indexers are slow on every query (Prowlarr's Anidub opens each result's
-    page in turn, two seconds apart), and a retry would only double the wait.
+    A timeout is never retried: some indexers are slow on every query
+    (Prowlarr's Anidub opens each result's page in turn, two seconds apart),
+    and Prowlarr is still working on the first attempt, so a second one would
+    only double the wait and the load on the tracker. Other failures get
+    ``retries`` more attempts. Scoped to one indexer, nothing else waits on the
+    answer, so the search gets ``indexer_timeout_seconds``.
     """
 
     def __init__(
@@ -137,7 +139,6 @@ class SearchReleaseSourcesUseCase:
                     command,
                     semaphore,
                     timeout_seconds=self._timeout_seconds,
-                    retry_timeouts=True,
                 )
                 for indexer in queryable
             )
@@ -191,7 +192,6 @@ class SearchReleaseSourcesUseCase:
                 command,
                 asyncio.Semaphore(1),
                 timeout_seconds=self._indexer_timeout_seconds,
-                retry_timeouts=False,
             )
 
         if isinstance(outcome, IndexerSearchFailureDTO):
@@ -248,7 +248,6 @@ class SearchReleaseSourcesUseCase:
         semaphore: asyncio.Semaphore,
         *,
         timeout_seconds: float,
-        retry_timeouts: bool,
     ) -> ReleaseSearchResults | IndexerSearchFailureDTO:
         last_reason = "unknown error"
         attempts = 0
@@ -274,8 +273,7 @@ class SearchReleaseSourcesUseCase:
                     return results
                 except TimeoutError:
                     last_reason = f"timed out after {timeout_seconds}s"
-                    if not retry_timeouts:
-                        break
+                    break
                 except ReleaseSearchUnavailableError as exc:
                     last_reason = str(exc)
 

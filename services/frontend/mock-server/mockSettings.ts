@@ -102,7 +102,7 @@ const values: Record<string, Record<string, unknown>> = {
     auth_max_failed_logins: 10,
     auth_lockout_seconds: 900,
     prowlarr_timeout: 20,
-    prowlarr_search_timeout: 10,
+    prowlarr_search_timeout: 40,
     prowlarr_indexer_search_timeout: 45,
     prowlarr_search_retries: 1,
     prowlarr_search_concurrency: 5,

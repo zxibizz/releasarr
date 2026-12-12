@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A release search waits 40 seconds for each indexer, up from 10.** Slow trackers were reported
+  as failed on every search. A timeout is no longer retried, so a tracker is not asked a second
+  time while the first request is still running; other errors are retried as before. A value of
+  `prowlarr_search_timeout` set in the environment or saved in Settings → Network still wins.
+
 ## [0.17.1] - 2026-12-12
 
 ### Fixed
