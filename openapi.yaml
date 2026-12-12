@@ -3345,6 +3345,7 @@ components:
         - added_date
         - request_ids
         - warnings
+        - keep_existing_files
       properties:
         id:
           type: string

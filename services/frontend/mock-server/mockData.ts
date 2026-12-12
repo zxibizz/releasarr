@@ -369,6 +369,7 @@ const mockReleases: Release[] = [
     quality: '1080p',
     info_url: 'https://example.com/releases/the-dark-knight-1080p',
     published_date: daysAgo(420),
+    keep_existing_files: false,
     warnings: [],
   },
   {
@@ -434,6 +435,7 @@ const mockReleases: Release[] = [
     quality: '1080p',
     info_url: 'https://example.com/releases/breaking-bad-s01',
     published_date: daysAgo(10),
+    keep_existing_files: false,
     warnings: [],
   },
   {
@@ -462,6 +464,7 @@ const mockReleases: Release[] = [
     quality: '1080p',
     info_url: 'https://example.com/releases/inception-1080p',
     published_date: daysAgo(2),
+    keep_existing_files: false,
     warnings: [],
   },
   {
@@ -518,6 +521,7 @@ const mockReleases: Release[] = [
     quality: '1080p',
     info_url: 'https://example.com/releases/marvel-collection',
     published_date: daysAgo(90),
+    keep_existing_files: false,
     warnings: [],
   },
   {
@@ -566,6 +570,7 @@ const mockReleases: Release[] = [
     quality: '1080p',
     info_url: 'https://example.com/releases/breaking-bad-complete',
     published_date: daysAgo(1),
+    keep_existing_files: false,
     warnings: [],
   },
   {
@@ -603,6 +608,7 @@ const mockReleases: Release[] = [
     quality: '720p',
     info_url: 'https://example.com/releases/breaking-bad-s02e01-alt',
     published_date: daysAgo(1),
+    keep_existing_files: false,
     warnings: [],
   },
   {
@@ -634,6 +640,7 @@ const mockReleases: Release[] = [
     published_date: daysAgo(30),
     // Same regrab-unavailable condition as the request-level warning above -
     // release-scoped so the release card can show it without a real regrab run.
+    keep_existing_files: false,
     warnings: [
       {
         code: 'regrab_indexer_unavailable',
@@ -672,6 +679,7 @@ const mockReleases: Release[] = [
     published_date: daysAgo(45),
     // Same not-listed condition as the request-level warning above -
     // release-scoped so the release card can show it without a real regrab run.
+    keep_existing_files: false,
     warnings: [
       {
         code: 'release_not_listed',

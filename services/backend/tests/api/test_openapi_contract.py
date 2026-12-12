@@ -57,3 +57,9 @@ async def test_generated_openapi_covers_contract_operations() -> None:
 
     missing = contract_ops - generated_ops
     assert not missing, f"Missing OpenAPI operations: {sorted(missing)}"
+
+
+def test_contract_requires_the_release_flag_that_is_always_sent() -> None:
+    release = _load_contract()["components"]["schemas"]["Release"]
+
+    assert "keep_existing_files" in release["required"]

@@ -36,6 +36,7 @@ const release = (progress: number): Release => ({
   request_ids: ['1'],
   torrent_source: 'Indexer A',
   quality: '2160p',
+  keep_existing_files: false,
   warnings: [],
 });
 

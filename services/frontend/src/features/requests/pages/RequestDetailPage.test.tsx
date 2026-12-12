@@ -116,6 +116,7 @@ const releaseWith = (...files: string[]): Release => ({
   request_ids: ['req-2'],
   torrent_source: 'Indexer A',
   quality: '2160p',
+  keep_existing_files: false,
   warnings: [],
 });
 

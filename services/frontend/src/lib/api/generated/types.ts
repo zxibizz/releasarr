@@ -1415,7 +1415,7 @@ export interface components {
             published_date?: string | null;
             warnings: components["schemas"]["ReleaseWarning"][];
             /** @description Chosen when the release was added: an import leaves alone every episode or movie the library already has a file for. The scheduled re-grab does not check such a release; one made by refreshing its request does, and keeps the flag. */
-            keep_existing_files?: boolean;
+            keep_existing_files: boolean;
         };
         ReleaseFile: {
             id: string;
@@ -1818,7 +1818,7 @@ export interface components {
             request_id?: string | null;
             /** @description Episodes of the season whose air date has passed, monitored or not. Null unless the season list comes from `/discover` for a series in the library and Sonarr answered with its episodes. */
             aired?: number | null;
-            /** @description Episodes of the season Sonarr holds a file for. Null where `aired` is. */
+            /** @description How many of the `aired` episodes Sonarr holds a file for. A file for an episode yet to air, or one without a date, is not counted. Null where `aired` is. */
             with_files?: number | null;
         };
         SeriesSeasonsResponse: {

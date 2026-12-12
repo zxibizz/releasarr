@@ -78,6 +78,7 @@ const release = (...files: ReleaseFile[]): Release => ({
   quality: '2160p',
   info_url: 'https://tracker.test/rel/1',
   published_date: '2026-08-30T00:00:00.000Z',
+  keep_existing_files: false,
   warnings: [],
 });
 
