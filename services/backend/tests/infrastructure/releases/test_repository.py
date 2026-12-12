@@ -22,6 +22,7 @@ from src.application.interfaces.releases import (
     FileImportUpdateData,
     FileMappingUpdateData,
     FileReconciliation,
+    FileSkipReasonUpdateData,
     ReleaseFileImport,
     ReleaseFileMapping,
     ReleaseFileRecord,
@@ -1022,7 +1023,9 @@ async def test_a_regrab_keeps_the_wish_to_keep_existing_files(
     )
     assert created.keep_existing_files is True
     reason = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
-    await repository.set_file_skip_reasons("rel-keep", {"f1": reason})
+    await repository.set_file_skip_reasons(
+        "rel-keep", [FileSkipReasonUpdateData("f1", None, reason)]
+    )
 
     await repository.update_release("rel-keep", name="Show S01E01-02", info_hash="NEW")
     await repository.sync_release_files(
@@ -1071,10 +1074,108 @@ async def test_a_skip_reason_goes_when_the_file_is_pointed_elsewhere(
 
     await save(mapping)
     kept = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
-    await repository.set_file_skip_reasons("rel-skip", {"f1": kept})
+    await repository.set_file_skip_reasons(
+        "rel-skip", [FileSkipReasonUpdateData("f1", mapping, kept)]
+    )
 
     await save(mapping)
     assert await reason() is kept
 
     await save(None, ignored=True)
     assert await reason() is None
+
+
+@pytest.mark.asyncio
+async def test_regrab_candidates_leave_out_a_release_keeping_existing_files(
+    repository: SqlAlchemyReleaseRepository,
+    db_manager: DBManager,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    await seed_requests(["req-1"])
+    for release_id, keep in (("rel-gaps", True), ("rel-plain", False)):
+        await repository.create_release(
+            CreateReleaseData(
+                magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12",
+                request_ids=["req-1"],
+                name=release_id,
+                id=release_id,
+                source="TestIndexer",
+                quality="1080p",
+                files=[],
+                keep_existing_files=keep,
+            )
+        )
+        await repository.update_release(release_id, status=ReleaseStatus.COMPLETED)
+    async with db_manager.transaction() as session:
+        request = await session.get(models.MediaRequest, "req-1")
+        assert request is not None
+        request.status = MediaRequestStatus.MONITORING
+
+    candidates = await repository.get_potential_outdated_releases()
+
+    assert [record.id for record in candidates] == ["rel-plain"]
+
+
+@pytest.mark.asyncio
+async def test_a_skip_reason_is_not_written_over_a_mapping_changed_since_it_was_read(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    await seed_requests(["req-1"])
+    await repository.create_release(
+        CreateReleaseData(
+            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12",
+            request_ids=["req-1"],
+            name="Show",
+            id="rel-moved",
+            source="TestIndexer",
+            quality="1080p",
+            files=[ReleaseFileRecord("f1", "e01.mkv", 1, "e01.mkv", None)],
+        )
+    )
+    read = ReleaseFileMapping(MediaType.SERIES, "req-1", "Show", 1, 1)
+    moved = ReleaseFileMapping(MediaType.SERIES, "req-1", "Show", 1, 2)
+    kept = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
+
+    async def stored_reason_after(mapping: ReleaseFileMapping | None) -> str | None:
+        await repository.set_file_skip_reasons(
+            "rel-moved", [FileSkipReasonUpdateData("f1", mapping, kept)]
+        )
+        stored = await repository.get_release("rel-moved")
+        assert stored is not None
+        return stored.files[0].skip_reason
+
+    await repository.update_file_mappings("rel-moved", [FileMappingUpdateData("f1", moved)])
+
+    assert await stored_reason_after(read) is None
+    assert await stored_reason_after(None) is None
+    assert await stored_reason_after(moved) is kept
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_skip_reason_reads_as_none(
+    repository: SqlAlchemyReleaseRepository,
+    db_manager: DBManager,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    await seed_requests(["req-1"])
+    await repository.create_release(
+        CreateReleaseData(
+            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12",
+            request_ids=["req-1"],
+            name="Show",
+            id="rel-newer",
+            source="TestIndexer",
+            quality="1080p",
+            files=[ReleaseFileRecord("f1", "e01.mkv", 1, "e01.mkv", None)],
+        )
+    )
+    async with db_manager.transaction() as session:
+        file = await session.get(models.ReleaseFile, "f1")
+        assert file is not None
+        file.skip_reason = "a_reason_from_a_newer_version"
+
+    stored = await repository.get_release("rel-newer")
+
+    assert stored is not None
+    assert stored.files[0].skip_reason is None

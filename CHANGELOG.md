@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A release can be added to fill the gaps only.** With `keep_existing_files` (on
   `POST /releases` and on both ways of grabbing for a request) the import leaves alone every
   episode or movie the library already has a file for, going by what is there at import time,
-  and each file left out says so in `skip_reason`. The flag stays through a re-grab. Without
-  it nothing changes.
+  and each file left out says so in `skip_reason`. The scheduled re-grab passes over such a
+  release; refreshing its request still re-grabs it, and the flag stays. Without the flag
+  nothing changes.
 
 ### Fixed
 

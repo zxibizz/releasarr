@@ -153,7 +153,8 @@ Where it came from: `grabbed_by_user_id`, `torrent_added`.
 How it is imported: `keep_existing_files`.
 
 `keep_existing_files` (bool, default false) is chosen when the release is added: the import leaves
-out every file whose episode or movie already has one in the library. A re-grab does not touch it.
+out every file whose episode or movie already has one in the library. A re-grab does not touch it,
+and the scheduled re-grab sweep does not pick such a release at all.
 See [`file-mapping.md`](../services/backend/docs/file-mapping.md#keeping-existing-files).
 
 `grabbed_by_user_id` is who added the release, and stays with it: the re-grab that replaces its
@@ -222,8 +223,10 @@ Replacing the releases of one request sets it on the files a shared release had 
 so that automapping does not link the two again.
 
 `skip_reason` (string, nullable) is why the last export left a mapped file out; the one value is
-`already_in_library`, from `keep_existing_files`. Cleared when the file is imported after all, or
-its mapping is pointed elsewhere. A plain string, so that a new reason needs no enum migration.
+`already_in_library`, from `keep_existing_files`. Every export sets it anew on all of a release's
+files, and only where the mapping is still the one it read; pointing the mapping elsewhere clears
+it too. A plain string, so that a new reason needs no enum migration, and a value the running
+version does not know reads as null.
 
 `mapped_freely` (bool, default false) is a mapping saved by somebody who may change any request. It
 is what lets such a mapping through to the import when the release is somebody else's grab.

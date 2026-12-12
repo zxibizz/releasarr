@@ -17,6 +17,7 @@ from src.application.interfaces.releases import (
     FileImportUpdateData,
     FileMappingUpdateData,
     FileReconciliation,
+    FileSkipReasonUpdateData,
     ReleaseFileImport,
     ReleaseFileMapping,
     ReleaseFileRecord,
@@ -339,18 +340,24 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
     async def set_file_skip_reasons(
         self,
         release_id: str,
-        reasons: dict[str, ReleaseFileSkipReason | None],
+        updates: list[FileSkipReasonUpdateData],
     ) -> None:
-        if not reasons:
+        if not updates:
             return
 
         async with self.db.transaction() as session:
             release = await self._load_locked(session, release_id, with_requests=False)
             if release is None:
                 return
-            for file in release.files:
-                if file.id in reasons:
-                    file.skip_reason = reasons[file.id]
+            files = {file.id: file for file in release.files}
+            for update in updates:
+                file = files.get(update.file_id)
+                if file is None:
+                    continue
+                current = self._to_file_record(file).mapping
+                if _target_of(current) != _target_of(update.mapping):
+                    continue
+                file.skip_reason = update.skip_reason
             await session.flush()
 
     async def sync_release_files(
@@ -445,6 +452,10 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 )
                 .where(
                     models.Release.status == ReleaseStatus.COMPLETED,
+                    # A newer torrent of one that fills gaps only would find its
+                    # own earlier imports in the way, and be downloaded for
+                    # little. The on-demand refresh still checks it.
+                    models.Release.keep_existing_files.is_(False),
                     models.Release.torrent_source.is_not(None),
                     models.Release.torrent_source != MANUAL_SOURCE,
                     models.MediaRequest.status == MediaRequestStatus.MONITORING,
@@ -585,8 +596,19 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             ignored=file.ignored,
             mapped_freely=file.mapped_freely,
             last_import=last_import,
-            skip_reason=ReleaseFileSkipReason(file.skip_reason) if file.skip_reason else None,
+            # A value this version does not know, left by a newer one, reads as none.
+            skip_reason=next(
+                (reason for reason in ReleaseFileSkipReason if reason == file.skip_reason), None
+            ),
         )
+
+
+def _target_of(mapping: ReleaseFileMapping | None) -> tuple[object, ...] | None:
+    """What a mapping points a file at, leaving out what only describes it."""
+
+    if mapping is None:
+        return None
+    return (mapping.mapping_type, mapping.request_id, mapping.season, mapping.episode)
 
 
 __all__ = ["SqlAlchemyReleaseRepository"]

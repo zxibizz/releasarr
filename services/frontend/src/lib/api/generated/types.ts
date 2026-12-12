@@ -1414,7 +1414,7 @@ export interface components {
              */
             published_date?: string | null;
             warnings: components["schemas"]["ReleaseWarning"][];
-            /** @description Chosen when the release was added: an import leaves alone every episode or movie the library already has a file for. It stays through a re-grab. */
+            /** @description Chosen when the release was added: an import leaves alone every episode or movie the library already has a file for. The scheduled re-grab does not check such a release; one made by refreshing its request does, and keeps the flag. */
             keep_existing_files?: boolean;
         };
         ReleaseFile: {

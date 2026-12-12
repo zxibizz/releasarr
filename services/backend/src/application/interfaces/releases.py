@@ -182,6 +182,16 @@ class FileImportUpdateData:
 
 
 @dataclass(slots=True)
+class FileSkipReasonUpdateData:
+    """Why an export left one release file out, or None that it did not."""
+
+    file_id: str
+    # The mapping the export went by.
+    mapping: ReleaseFileMapping | None
+    skip_reason: ReleaseFileSkipReason | None
+
+
+@dataclass(slots=True)
 class FileReconciliation:
     """How a release's stored files line up with a replacement torrent's files.
 
@@ -356,9 +366,13 @@ class ReleaseRepository(Protocol):
     async def set_file_skip_reasons(
         self,
         release_id: str,
-        reasons: dict[str, ReleaseFileSkipReason | None],
+        updates: list[FileSkipReasonUpdateData],
     ) -> None:
-        """Store why an export left files out, by file id; None clears the reason."""
+        """Store why an export left files out; None clears the reason.
+
+        An update is dropped when the file's mapping is no longer the one the
+        export went by: what was decided says nothing about where it points now.
+        """
 
     async def sync_release_files(
         self,

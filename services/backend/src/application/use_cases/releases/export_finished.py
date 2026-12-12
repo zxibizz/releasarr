@@ -19,6 +19,7 @@ from src.application.interfaces.radarr import MovieImportFile, RadarrService
 from src.application.interfaces.releases import (
     MAX_EXPORT_FAILURES,
     FileImportUpdateData,
+    FileSkipReasonUpdateData,
     ReleaseDownloadService,
     ReleaseFileImport,
     ReleaseFileRecord,
@@ -67,10 +68,10 @@ class _Imported:
     # delivered. They count towards the release being exported, not towards
     # anything having been imported.
     skipped: int = 0
-    # Files left out because the release keeps what the library has, and files
-    # whose episode Sonarr does not know of yet.
+    # Files left out because the release keeps what the library has.
     kept: int = 0
-    unresolved: int = 0
+    # Files whose episode Sonarr does not list, counted per request.
+    unresolved: dict[str, int] = field(default_factory=dict)
 
     def __bool__(self) -> bool:
         return bool(self.seasons or self.movies)
@@ -181,52 +182,79 @@ class ExportFinishedReleasesUseCase:
         # 1. Fill any mapping gaps the grab left behind
         candidates = await self._auto_mapper.apply(release)
         requests_map = {request.id: request for request in candidates}
-        await self._leave_out_barred_files(release, requests_map)
+        # The list as read: the barred files are dropped from the release's own,
+        # and their skip reason is settled with everybody else's.
+        files = list(release.files)
+        skip_reasons: dict[str, ReleaseFileSkipReason] = {}
+
+        try:
+            await self._leave_out_barred_files(release, requests_map)
+            imported = await self._hand_over(release, requests_map, skip_reasons)
+        finally:
+            # Ahead of the recompute below, which reads the reasons to tell
+            # which files clash.
+            await self._store_skip_reasons(release, files, skip_reasons)
+
+        if imported is not None:
+            await self._record_exports(candidates, imported)
+
+    async def _hand_over(
+        self,
+        release: ReleaseRecord,
+        requests_map: dict[str, ReleaseRequestSnapshot],
+        skip_reasons: dict[str, ReleaseFileSkipReason],
+    ) -> _Imported | None:
+        """Give the arrs what they are to import, and settle the release itself.
+
+        Returns what was taken, or None when nothing was. ``skip_reasons`` is
+        filled with the files left out, by file id.
+        """
 
         # 2. Resolve where the download client put the payload. Sonarr and Radarr
         # read the files off the same filesystem, so they need absolute paths.
         # Nothing is fetched until a file is actually mapped to something.
         if not self._has_exportable_files(release, requests_map):
-            return
+            return None
 
         download_dir = await self._download_service.get_download_directory(release.info_hash)
         if not download_dir:
             # The client has never heard of the hash and no fallback save path is
             # configured: every run lands here, so the attempts count.
             await self._settle_unimportable(release, requests_map, "download directory is unknown")
-            return
+            return None
 
         # 3. Hand each media type to the app that owns it
         imported = _Imported()
-        await self._export_series(release, requests_map, download_dir, imported)
-        await self._export_movies(release, requests_map, download_dir, imported)
+        await self._export_series(release, requests_map, download_dir, imported, skip_reasons)
+        await self._export_movies(release, requests_map, download_dir, imported, skip_reasons)
 
-        # A kept file says nothing about one still waiting for Sonarr to learn
-        # of its episode, which is the usual state of a season that is airing.
-        waiting = bool(imported.kept and imported.unresolved)
-        if not imported and (imported.skipped or imported.kept) and not waiting:
+        if not imported and (imported.skipped or imported.kept):
             # A re-grab that changed nothing this release delivers, a saved
             # edit that moved no file, or a release all of whose files the
-            # library already has its own of, has nothing new for the arr.
+            # library already has its own of, has nothing new for the arr. A file
+            # Sonarr lists no episode for does not hold such a release open: it
+            # would run into the failure cap and read as a failed download.
+            if imported.kept:
+                self._log_unresolved(release, imported.unresolved)
             await self._repository.update_release(
                 release.id,
                 last_exported_info_hash=release.info_hash,
                 export_failures_count=0,
             )
-            return
+            return None
 
         if not imported:
             # Mappings or metadata that have not caught up yet resolve on a later
             # run; ones that never do retire at the failure cap.
             await self._settle_unimportable(release, requests_map, "nothing importable")
-            return
+            return None
 
         await self._repository.update_release(
             release.id,
             last_exported_info_hash=release.info_hash,
             export_failures_count=0,
         )
-        await self._record_exports(candidates, imported)
+        return imported
 
     async def _leave_out_barred_files(
         self,
@@ -412,17 +440,37 @@ class ExportFinishedReleasesUseCase:
                 file_count=count,
             )
 
+    def _log_unresolved(self, release: ReleaseRecord, counts: dict[str, int]) -> None:
+        for request_id, count in counts.items():
+            self._logger.warning(
+                f"Closed the release without {count} file(s): Sonarr lists no episode for them",
+                request_id=request_id,
+                release_id=release.id,
+                release_name=release.name,
+                file_count=count,
+            )
+
     async def _store_skip_reasons(
         self,
         release: ReleaseRecord,
-        decided: list[tuple[ReleaseFileRecord, ReleaseFileSkipReason | None]],
+        files: list[ReleaseFileRecord],
+        reasons: dict[str, ReleaseFileSkipReason],
     ) -> None:
-        """Write down which of the files looked at were left out, where that changed.
+        """Set every file's skip reason to what this run found, where that differs.
+
+        A file the run did not leave out has none, whether it was imported or
+        never got that far: a reason from an earlier run says nothing now.
 
         Best effort, as with `_store_imports`: the files are left out either way.
         """
 
-        changes = {file.id: reason for file, reason in decided if file.skip_reason != reason}
+        changes = [
+            FileSkipReasonUpdateData(
+                file_id=file.id, mapping=file.mapping, skip_reason=reasons.get(file.id)
+            )
+            for file in files
+            if file.skip_reason != reasons.get(file.id)
+        ]
         if not changes:
             return
         try:
@@ -499,6 +547,7 @@ class ExportFinishedReleasesUseCase:
         requests_map: dict[str, ReleaseRequestSnapshot],
         download_dir: str,
         imported: _Imported,
+        skip_reasons: dict[str, ReleaseFileSkipReason],
     ) -> None:
         """Import the release's episode files into Sonarr.
 
@@ -526,7 +575,6 @@ class ExportFinishedReleasesUseCase:
         exported_per_request: dict[str, int] = {}
         skipped_per_request: dict[str, int] = {}
         kept_per_request: dict[str, int] = {}
-        decided: list[tuple[ReleaseFileRecord, ReleaseFileSkipReason | None]] = []
         pending: dict[int, list[_PendingImport]] = {}
         recognised: list[FileImportUpdateData] = []
         history = _ImportHistory(self._sonarr.get_import_history, self._logger, release)
@@ -549,26 +597,23 @@ class ExportFinishedReleasesUseCase:
                         episode=file.mapping.episode,
                         file_path=file.path,
                     )
-                    imported.unresolved += 1
+                    imported.unresolved[request_id] = imported.unresolved.get(request_id, 0) + 1
                     continue
 
                 if _already_delivered(file, episode.id, episode.file_id):
                     skipped_per_request[request_id] = skipped_per_request.get(request_id, 0) + 1
-                    decided.append((file, None))
                     continue
                 if episode.file_id is not None and _imported_from_this_download(
                     release, file, episode.id, episode.file_id, await history.events(series_id)
                 ):
                     recognised.append(_import_update(file, episode.id, episode.file_id))
                     skipped_per_request[request_id] = skipped_per_request.get(request_id, 0) + 1
-                    decided.append((file, None))
                     continue
                 if release.keep_existing_files and _holds_a_file(episode):
                     kept_per_request[request_id] = kept_per_request.get(request_id, 0) + 1
-                    decided.append((file, ReleaseFileSkipReason.ALREADY_IN_LIBRARY))
+                    skip_reasons[file.id] = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
                     continue
 
-                decided.append((file, None))
                 import_files.append(
                     ManualImportFile(
                         path=posixpath.join(download_dir, file.path),
@@ -588,7 +633,6 @@ class ExportFinishedReleasesUseCase:
         imported.skipped += sum(skipped_per_request.values())
         imported.kept += sum(kept_per_request.values())
         await self._store_imports(release, recognised, "Sonarr")
-        await self._store_skip_reasons(release, decided)
 
         if not import_files:
             return
@@ -623,6 +667,7 @@ class ExportFinishedReleasesUseCase:
         requests_map: dict[str, ReleaseRequestSnapshot],
         download_dir: str,
         imported: _Imported,
+        skip_reasons: dict[str, ReleaseFileSkipReason],
     ) -> None:
         """Import the release's movie files into Radarr.
 
@@ -639,7 +684,6 @@ class ExportFinishedReleasesUseCase:
         pending: list[_PendingImport] = []
         file_ids_before: dict[int, int | None] = {}
         kept_per_request: dict[str, int] = {}
-        decided: list[tuple[ReleaseFileRecord, ReleaseFileSkipReason | None]] = []
         held: set[int] = set()
         recognised: list[FileImportUpdateData] = []
         history = _ImportHistory(self._radarr.get_import_history, self._logger, release)
@@ -666,21 +710,18 @@ class ExportFinishedReleasesUseCase:
             current_file_id = file_ids_before[movie_id]
             if _already_delivered(file, movie_id, current_file_id):
                 skipped_per_request[request.id] = skipped_per_request.get(request.id, 0) + 1
-                decided.append((file, None))
                 continue
             if current_file_id is not None and _imported_from_this_download(
                 release, file, movie_id, current_file_id, await history.events(movie_id)
             ):
                 recognised.append(_import_update(file, movie_id, current_file_id))
                 skipped_per_request[request.id] = skipped_per_request.get(request.id, 0) + 1
-                decided.append((file, None))
                 continue
             if movie_id in held:
                 kept_per_request[request.id] = kept_per_request.get(request.id, 0) + 1
-                decided.append((file, ReleaseFileSkipReason.ALREADY_IN_LIBRARY))
+                skip_reasons[file.id] = ReleaseFileSkipReason.ALREADY_IN_LIBRARY
                 continue
 
-            decided.append((file, None))
             pending.append(
                 _PendingImport(
                     file=file, target_id=movie_id, file_id_before=file_ids_before[movie_id]
@@ -701,7 +742,6 @@ class ExportFinishedReleasesUseCase:
         imported.skipped += sum(skipped_per_request.values())
         imported.kept += sum(kept_per_request.values())
         await self._store_imports(release, recognised, "Radarr")
-        await self._store_skip_reasons(release, decided)
 
         if not import_files:
             return

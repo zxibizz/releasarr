@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from src.application.interfaces.arr import ArrImportEvent
 from src.application.interfaces.media_requests import (
@@ -12,6 +13,7 @@ from src.application.interfaces.media_requests import (
 from src.application.interfaces.releases import (
     FileImportUpdateData,
     FileMappingUpdateData,
+    FileSkipReasonUpdateData,
     ReleaseFileImport,
     ReleaseFileMapping,
     ReleaseFileRecord,
@@ -120,9 +122,9 @@ class FakeReleaseRepository:
     async def set_file_skip_reasons(
         self,
         release_id: str,
-        reasons: dict[str, ReleaseFileSkipReason | None],
+        updates: list[FileSkipReasonUpdateData],
     ) -> None:
-        self.skip_reasons.update(reasons)
+        self.skip_reasons.update({update.file_id: update.skip_reason for update in updates})
 
     async def get_finished_not_exported(self) -> list[ReleaseRecord]:
         return [self.release]
@@ -851,8 +853,10 @@ async def test_a_release_the_library_holds_all_of_is_exported_without_importing(
     }
 
 
-async def test_kept_files_do_not_close_a_release_with_an_episode_sonarr_lacks() -> None:
-    """A season on air: Sonarr has yet to list the episode that is the point."""
+async def test_kept_files_close_a_release_with_an_episode_sonarr_lacks(
+    captured_records: list[dict[str, Any]],
+) -> None:
+    """A season on air: retrying until the cap would read as a failed download."""
 
     files = [
         make_file("f1", "Avatar/Avatar.S01E01.mkv"),
@@ -861,13 +865,31 @@ async def test_kept_files_do_not_close_a_release_with_an_episode_sonarr_lacks() 
     sonarr = FakeSonarrService(file_ids={(1, 1): 11})
 
     use_case, repository, _, _ = build_use_case(keeping_release(files), [], sonarr=sonarr)
+    result = await use_case.execute()
+
+    assert result.succeeded == 1
+    assert sonarr.imported == []
+    assert repository.skip_reasons == {"f1": KEPT}
+    assert repository.release_updates == {
+        "last_exported_info_hash": "hash-1",
+        "export_failures_count": 0,
+    }
+    (closed,) = [
+        record for record in captured_records if record["message"].startswith("Closed the release")
+    ]
+    assert (closed["level"], closed["request_id"], closed["file_count"]) == ("WARNING", "req-1", 1)
+
+
+async def test_a_keeping_release_with_nothing_kept_still_waits_for_the_episode() -> None:
+    files = [make_file("f1", f"Avatar/Avatar.S01E{EPISODES_PER_SEASON + 1}.mkv")]
+
+    use_case, repository, _, _ = build_use_case(keeping_release(files), [])
     await use_case.execute()
 
-    assert sonarr.imported == []
     assert repository.release_updates == {"export_failures_count": 1}
 
 
-async def test_a_regrab_of_a_keeping_release_adds_only_what_is_still_missing() -> None:
+async def test_a_manual_regrab_of_a_keeping_release_adds_only_what_is_still_missing() -> None:
     """E04 and E05 came from this release; the new torrent repacks E04 and adds E06."""
 
     files = [
@@ -887,7 +909,75 @@ async def test_a_regrab_of_a_keeping_release_adds_only_what_is_still_missing() -
     await use_case.execute()
 
     assert [item.episode_ids for item in sonarr.imported] == [[106]]
+    # The first three are kept as before, which is nothing to write again.
     assert repository.skip_reasons == {"f4": KEPT}
+
+
+async def test_a_file_that_gets_no_decision_loses_the_earlier_runs_skip_reason() -> None:
+    def mapped(
+        file_id: str, path: str, request_id: str, season: int, episode: int
+    ) -> ReleaseFileRecord:
+        file = make_file(file_id, path)
+        file.mapping = ReleaseFileMapping(
+            MediaType.SERIES, request_id, "Avatar", season, episode
+        )
+        return file
+
+    unlisted = EPISODES_PER_SEASON + 1
+    files = [
+        # An episode Sonarr does not list.
+        mapped("unlisted", f"Avatar/Avatar.S01E{unlisted}.mkv", "req-1", 1, unlisted),
+        # Mapped to nothing at all.
+        make_file("unmapped", "Avatar/Avatar.nfo"),
+        # Barred from the import for where its path leads.
+        mapped("barred", "../Avatar/Avatar.S01E03.mkv", "req-1", 1, 3),
+        # Mapped to a request the release is not linked to any more.
+        mapped("unlinked", "Avatar/Avatar.S02E04.mkv", "req-gone", 2, 4),
+        mapped("imported", "Avatar/Avatar.S01E05.mkv", "req-1", 1, 5),
+    ]
+    for file in files:
+        file.skip_reason = KEPT
+
+    use_case, repository, sonarr, _ = build_use_case(make_release(files, season=1), [])
+    await use_case.execute()
+
+    assert [item.episode_ids for item in sonarr.imported] == [[105]]
+    assert repository.skip_reasons == dict.fromkeys(
+        ("unlisted", "unmapped", "barred", "unlinked", "imported")
+    )
+
+
+async def test_a_release_with_nothing_to_export_loses_its_skip_reasons() -> None:
+    files = [make_file("f1", "Avatar/extras.mkv")]
+    files[0].skip_reason = KEPT
+
+    use_case, repository, _, _ = build_use_case(make_release(files, season=1), [])
+    await use_case.execute()
+
+    assert repository.skip_reasons == {"f1": None}
+
+
+async def test_the_skip_reasons_are_stored_before_the_requests_are_recomputed() -> None:
+    """The recompute reads them to tell which files clash."""
+
+    seen: list[dict[str, ReleaseFileSkipReason | None]] = []
+
+    class Recompute(FakeRecomputeState):
+        async def execute(
+            self,
+            request_ids: list[str],
+            *,
+            arr_completion: dict[str, ArrCompletion] | None = None,
+        ) -> None:
+            seen.append(dict(repository.skip_reasons))
+
+    sonarr = FakeSonarrService(file_ids={(1, 1): 11})
+    use_case, repository, _, _ = build_use_case(
+        keeping_release(episode_files(2)), [], sonarr=sonarr, recompute_state=Recompute()
+    )
+    await use_case.execute()
+
+    assert seen == [{"f1": KEPT}]
 
 
 async def test_a_kept_file_is_imported_once_the_library_loses_its_own() -> None:

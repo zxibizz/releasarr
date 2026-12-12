@@ -13,6 +13,7 @@ from src.application.interfaces.radarr import MovieDetails, MovieImportFile
 from src.application.interfaces.releases import (
     FileImportUpdateData,
     FileMappingUpdateData,
+    FileSkipReasonUpdateData,
     ReleaseFileImport,
     ReleaseFileRecord,
     ReleaseRecord,
@@ -117,9 +118,9 @@ class FakeReleaseRepository:
     async def set_file_skip_reasons(
         self,
         release_id: str,
-        reasons: dict[str, ReleaseFileSkipReason | None],
+        updates: list[FileSkipReasonUpdateData],
     ) -> None:
-        self.skip_reasons.update(reasons)
+        self.skip_reasons.update({update.file_id: update.skip_reason for update in updates})
 
     async def get_finished_not_exported(self) -> list[ReleaseRecord]:
         return [self.release]
