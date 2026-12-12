@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from src.application.interfaces.releases import (
     MANUAL_SOURCE,
@@ -452,7 +455,8 @@ async def test_delete_release_removes_row(
             )
         )
 
-    assert await repository.delete_release("rel-1") is True
+    deleted = await repository.delete_release("rel-1")
+    assert deleted is not None and deleted.id == "rel-1"
     assert await repository.get_release("rel-1") is None
 
 
@@ -780,32 +784,167 @@ async def test_record_file_imports_survives_a_regrab_that_keeps_the_file(
     assert refreshed.files[0].last_import == imported
 
 
-@pytest.mark.parametrize("method", ["unlink_request", "unlink_request_or_delete"])
-async def test_unlinking_reads_the_release_under_a_row_lock(
-    repository: SqlAlchemyReleaseRepository,
-    monkeypatch: pytest.MonkeyPatch,
-    method: str,
-) -> None:
-    """PostgreSQL only: a link committed meanwhile would cascade away with the release.
+@contextmanager
+def recorded_selects() -> Iterator[list[tuple[str, bool, bool]]]:
+    """The ORM selects run meanwhile, as (entity, FOR UPDATE, populate_existing).
 
-    SQLite ignores FOR UPDATE, so the race cannot be run here; the read is checked
-    to ask for the lock, and the lock to compile under the production dialect.
+    SQLite ignores FOR UPDATE, so the races of PostgreSQL cannot be run here;
+    what can be checked is that the statements that would prevent them are the
+    ones sent, and in which order. The statement is the one the session hands
+    to the driver, not a lookalike compiled in the test.
     """
 
-    from sqlalchemy import select
-    from sqlalchemy.dialects import postgresql
+    seen: list[tuple[str, bool, bool]] = []
 
-    asked: list[object] = []
-    original = AsyncSession.get
+    def listener(state: ORMExecuteState) -> None:
+        if not state.is_select:
+            return
+        entity = state.statement.column_descriptions[0]["entity"]
+        seen.append(
+            (
+                getattr(entity, "__name__", str(entity)),
+                state.statement._for_update_arg is not None,
+                bool(state.load_options._populate_existing),
+            )
+        )
 
-    async def spy(self: AsyncSession, *args: object, **kwargs: object) -> object:
-        asked.append(kwargs.get("with_for_update"))
-        return await original(self, *args, **kwargs)  # type: ignore[arg-type]
+    event.listen(Session, "do_orm_execute", listener)
+    try:
+        yield seen
+    finally:
+        event.remove(Session, "do_orm_execute", listener)
 
-    monkeypatch.setattr(AsyncSession, "get", spy)
 
-    await getattr(repository, method)("missing", "req-1")
+async def _seed_locked_release(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    await seed_requests(["req-1"])
+    await repository.create_release(
+        CreateReleaseData(
+            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12&dn=R",
+            request_ids=["req-1"],
+            name="R",
+            id="rel-1",
+            source="TestIndexer",
+            quality="1080p",
+            files=[_file_record("file-1")],
+        )
+    )
 
-    assert asked == [True]
-    sql = str(select(models.Release).with_for_update().compile(dialect=postgresql.dialect()))
-    assert sql.endswith("FOR UPDATE")
+
+def _file_record(file_id: str) -> ReleaseFileRecord:
+    return ReleaseFileRecord(id=file_id, name=f"{file_id}.mkv", size_bytes=1, path="", mapping=None)
+
+
+_WRITES: dict[str, Callable[[SqlAlchemyReleaseRepository, str], Awaitable[object]]] = {
+    "unlink_request": lambda repo, rid: repo.unlink_request(rid, "req-1"),
+    "unlink_request_or_delete": lambda repo, rid: repo.unlink_request_or_delete(rid, "req-1"),
+    "delete_release": lambda repo, rid: repo.delete_release(rid),
+    "update_file_mappings": lambda repo, rid: repo.update_file_mappings(
+        rid, [FileMappingUpdateData(file_id="file-1", mapping=None, ignored=True)]
+    ),
+    "sync_release_files": lambda repo, rid: repo.sync_release_files(
+        rid, FileReconciliation(matched=[], added=[_file_record("file-2")], missing=[])
+    ),
+}
+
+
+@pytest.mark.parametrize("method", list(_WRITES))
+@pytest.mark.parametrize("present", [True, False])
+async def test_every_write_to_a_release_starts_with_a_locked_read_of_it(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+    method: str,
+    present: bool,
+) -> None:
+    """One lock order: the release row first, whatever is written after it.
+
+    Delete (release, then its files) against a link insert (files, then a key
+    share on the release) is a deadlock on PostgreSQL unless both queue on the
+    release first; a link committed between a plain read and the DELETE cascades
+    away with the release. A release that is gone meanwhile is answered as one
+    that was never there, not by a foreign key error.
+    """
+
+    await _seed_locked_release(repository, seed_requests)
+
+    with recorded_selects() as seen:
+        await _WRITES[method](repository, "rel-1" if present else "missing")
+
+    assert seen[0] == ("Release", True, True)
+
+
+async def test_a_write_to_a_release_that_is_gone_answers_as_for_one_never_there(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    await _seed_locked_release(repository, seed_requests)
+    assert await repository.delete_release("rel-1") is not None
+
+    assert (
+        await repository.update_file_mappings(
+            "rel-1", [FileMappingUpdateData(file_id="file-1", mapping=None, ignored=True)]
+        )
+        is False
+    )
+    assert (
+        await repository.sync_release_files(
+            "rel-1", FileReconciliation(matched=[], added=[_file_record("file-2")], missing=[])
+        )
+        is None
+    )
+    assert await repository.delete_release("rel-1") is None
+    assert await repository.unlink_request_or_delete("rel-1", "req-1") is None
+
+
+async def test_delete_release_returns_the_record_it_deleted_with_its_requests(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    """The requests to settle are those linked in the deleting transaction."""
+
+    await _seed_locked_release(repository, seed_requests)
+    await seed_requests(["req-2"])
+    assert await repository.update_file_mappings(
+        "rel-1",
+        [
+            FileMappingUpdateData(
+                file_id="file-1",
+                mapping=ReleaseFileMapping(
+                    mapping_type=None,
+                    request_id="req-2",
+                    request_title="Request req-2",
+                    season=None,
+                    episode=None,
+                ),
+            )
+        ],
+    )
+
+    deleted = await repository.delete_release("rel-1")
+
+    assert deleted is not None
+    assert sorted(deleted.request_ids) == ["req-1", "req-2"]
+    assert await repository.get_release("rel-1") is None
+
+
+async def test_unlink_request_or_delete_returns_what_it_deleted_as_it_was_read_there(
+    repository: SqlAlchemyReleaseRepository,
+    db_manager: DBManager,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    """A re-grab can move the release to another torrent after any earlier read."""
+
+    await _seed_locked_release(repository, seed_requests)
+    async with db_manager.transaction() as session:
+        release = await session.get(models.Release, "rel-1")
+        assert release is not None
+        release.info_hash = "NEWHASH"
+
+    deleted = await repository.unlink_request_or_delete("rel-1", "req-1")
+
+    assert deleted is not None
+    assert deleted.info_hash == "NEWHASH"
+    assert deleted.request_ids == ["req-1"]
+    assert await repository.get_release("rel-1") is None

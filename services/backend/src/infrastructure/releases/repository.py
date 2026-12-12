@@ -147,45 +147,66 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
                 return None
             return self._to_record(release)
 
-    async def delete_release(self, release_id: str) -> bool:
+    async def delete_release(self, release_id: str) -> ReleaseRecord | None:
         async with self.db.transaction() as session:
-            release = await session.get(models.Release, release_id)
+            release = await self._load_locked(session, release_id)
             if release is None:
-                return False
+                return None
+            record = self._to_record(release)
             await session.delete(release)
-            return True
+            return record
 
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         async with self.db.transaction() as session:
-            release = await self._load_for_unlink(session, release_id)
+            release = await self._load_locked(session, release_id)
             if release is None:
                 return False
             self._unlink(release, request_id)
             await session.flush()
             return True
 
-    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+    async def unlink_request_or_delete(
+        self, release_id: str, request_id: str
+    ) -> ReleaseRecord | None:
         async with self.db.transaction() as session:
-            release = await self._load_for_unlink(session, release_id)
+            release = await self._load_locked(session, release_id)
             if release is None:
-                return False
+                return None
+            record = self._to_record(release)
             self._unlink(release, request_id)
             if release.requests:
                 await session.flush()
-                return False
+                return None
             await session.delete(release)
-            return True
+            return record
 
-    async def _load_for_unlink(
-        self, session: AsyncSession, release_id: str
+    async def _load_locked(
+        self,
+        session: AsyncSession,
+        release_id: str,
+        *,
+        with_requests: bool = True,
     ) -> models.Release | None:
-        # Row lock: a link to another request committed between this read and
-        # the DELETE would otherwise cascade away with the release.
+        """Read a release under a row lock, as the first statement of a write.
+
+        Every write to a release, its files or its links starts here, so that
+        they queue on the release row in one order. Without it a delete (locks
+        the release, then deletes files) and a link insert (updates files, then
+        takes a key share on the release) wait on each other, and a link
+        committed between a plain read and the DELETE cascades away with the
+        release. ``populate_existing`` so that what is read is the row as it is
+        once the lock is held, not an object the session already had.
+        """
+
+        options = [selectinload(models.Release.files)]
+        if with_requests:
+            options.append(selectinload(models.Release.requests))
         return await session.get(
             models.Release,
             release_id,
-            options=[selectinload(models.Release.files), selectinload(models.Release.requests)],
+            options=options,
             with_for_update=True,
+            populate_existing=True,
         )
 
     def _unlink(self, release: models.Release, request_id: str) -> None:
@@ -240,11 +261,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             return True
 
         async with self.db.transaction() as session:
-            release = await session.get(
-                models.Release,
-                release_id,
-                options=[selectinload(models.Release.files), selectinload(models.Release.requests)],
-            )
+            release = await self._load_locked(session, release_id)
             if release is None:
                 return False
 
@@ -313,11 +330,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
         reconciliation: FileReconciliation,
     ) -> list[ReleaseFileRecord] | None:
         async with self.db.transaction() as session:
-            release = await session.get(
-                models.Release,
-                release_id,
-                options=[selectinload(models.Release.files)],
-            )
+            release = await self._load_locked(session, release_id, with_requests=False)
             if release is None:
                 return None
 

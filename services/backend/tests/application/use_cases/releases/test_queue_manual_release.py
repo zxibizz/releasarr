@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from base64 import b64encode
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -82,8 +83,8 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
     async def get_release(self, release_id: str) -> ReleaseRecord | None:
         return self.releases.get(release_id)
 
-    async def delete_release(self, release_id: str) -> bool:
-        return self.releases.pop(release_id, None) is not None
+    async def delete_release(self, release_id: str) -> ReleaseRecord | None:
+        return self.releases.pop(release_id, None)
 
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         record = self.releases.get(release_id)
@@ -92,12 +93,17 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
         record.request_ids = [rid for rid in record.request_ids if rid != request_id]
         return True
 
-    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+    async def unlink_request_or_delete(
+        self, release_id: str, request_id: str
+    ) -> ReleaseRecord | None:
+        before = self.releases.get(release_id)
+        snapshot = replace(before, request_ids=list(before.request_ids)) if before else None
         if not await self.unlink_request(release_id, request_id):
-            return False
+            return None
         if self.releases[release_id].request_ids:
-            return False
-        return await self.delete_release(release_id)
+            return None
+        await self.delete_release(release_id)
+        return snapshot
 
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         wanted = set(request_ids)

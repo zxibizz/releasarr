@@ -292,8 +292,13 @@ class ReleaseRepository(Protocol):
     async def get_release(self, release_id: str) -> ReleaseRecord | None:
         """Fetch a single release by identifier."""
 
-    async def delete_release(self, release_id: str) -> bool:
-        """Delete a release. Returns True when a record was removed."""
+    async def delete_release(self, release_id: str) -> ReleaseRecord | None:
+        """Delete a release and return what was deleted, None if there was none.
+
+        The record is read in the transaction that deletes, under a row lock:
+        the torrent to remove and the requests to settle are named by it, not by
+        an earlier read that a re-grab or a new link can have outdated.
+        """
 
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         """Detach a request from a release without touching the release itself.
@@ -303,11 +308,15 @@ class ReleaseRepository(Protocol):
         mapped to it are left out of the release from then on.
         """
 
-    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+    async def unlink_request_or_delete(
+        self, release_id: str, request_id: str
+    ) -> ReleaseRecord | None:
         """Detach a request from a release, and delete the release if none is left.
 
         One transaction, so that a request linked to the release in the meantime
-        keeps it. True when the release itself was deleted.
+        keeps it. The record of the deleted release, as it was read under the
+        lock (a re-grab may have changed its torrent since any earlier read);
+        None when the release stays or is not there.
         """
 
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:

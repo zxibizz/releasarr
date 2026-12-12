@@ -28,18 +28,18 @@ class DeleteReleaseUseCase:
         self._logger = get_logger(LogComponent.USECASE_DELETE_RELEASE)
 
     async def execute(self, release_id: str) -> None:
-        release = await self._repository.get_release(release_id)
-        deleted = await self._repository.delete_release(release_id)
-        if not deleted:
+        # The record comes from the transaction that deletes, so the requests
+        # to settle and the torrent to remove are those the release had then.
+        release = await self._repository.delete_release(release_id)
+        if release is None:
             raise ReleaseNotFoundError(release_id)
 
-        if release:
-            await delete_torrent_if_unused(
-                release,
-                repository=self._repository,
-                download_service=self._download_service,
-            )
-            await self._settle_requests(release.id, release.request_ids)
+        await delete_torrent_if_unused(
+            release,
+            repository=self._repository,
+            download_service=self._download_service,
+        )
+        await self._settle_requests(release.id, release.request_ids)
 
     async def _settle_requests(self, release_id: str, request_ids: list[str]) -> None:
         try:

@@ -280,13 +280,15 @@ class UnusedReleaseRepositoryCalls:
     async def get_release(self, release_id: str) -> ReleaseRecord | None:
         raise NotImplementedError
 
-    async def delete_release(self, release_id: str) -> bool:
+    async def delete_release(self, release_id: str) -> ReleaseRecord | None:
         raise NotImplementedError
 
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         raise NotImplementedError
 
-    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+    async def unlink_request_or_delete(
+        self, release_id: str, request_id: str
+    ) -> ReleaseRecord | None:
         raise NotImplementedError
 
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:

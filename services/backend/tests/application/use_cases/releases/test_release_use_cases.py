@@ -227,9 +227,9 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
     async def get_release(self, release_id: str) -> ReleaseRecord | None:
         return self.releases.get(release_id)
 
-    async def delete_release(self, release_id: str) -> bool:
+    async def delete_release(self, release_id: str) -> ReleaseRecord | None:
         self.last_deleted = release_id
-        return self.releases.pop(release_id, None) is not None
+        return self.releases.pop(release_id, None)
 
     async def unlink_request(self, release_id: str, request_id: str) -> bool:
         record = self.releases.get(release_id)
@@ -239,12 +239,17 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
         record.requests = [req for req in record.requests if req.id != request_id]
         return True
 
-    async def unlink_request_or_delete(self, release_id: str, request_id: str) -> bool:
+    async def unlink_request_or_delete(
+        self, release_id: str, request_id: str
+    ) -> ReleaseRecord | None:
+        before = self.releases.get(release_id)
+        snapshot = replace(before, request_ids=list(before.request_ids)) if before else None
         if not await self.unlink_request(release_id, request_id):
-            return False
+            return None
         if self.releases[release_id].request_ids:
-            return False
-        return await self.delete_release(release_id)
+            return None
+        await self.delete_release(release_id)
+        return snapshot
 
     async def get_releases_for_requests(self, request_ids: list[str]) -> list[ReleaseRecord]:
         wanted = set(request_ids)
@@ -1886,3 +1891,68 @@ async def test_delete_release_removes_record() -> None:
 
     assert "rel-1" not in repository.releases
     assert repository.last_deleted == "rel-1"
+
+
+@pytest.mark.asyncio
+async def test_delete_release_settles_the_requests_the_release_had_when_it_was_deleted() -> None:
+    """A request linked after an earlier read is still one the release served."""
+
+    fresh = make_release_record("rel-1", request_ids=["req-1", "req-2"])
+
+    class LinkedMeanwhile(FakeReleaseRepository):
+        async def get_release(self, release_id: str) -> ReleaseRecord | None:
+            return replace(fresh, request_ids=["req-1"])
+
+    repository = LinkedMeanwhile({fresh.id: fresh})
+    recompute_state = stub_recompute_state()
+    use_case = build_delete_release_use_case(
+        repository, FakeDownloadService(), recompute_state=recompute_state
+    )
+
+    await use_case.execute("rel-1")
+
+    recompute_state.execute.assert_awaited_once_with(["req-1", "req-2"])
+
+
+@pytest.mark.asyncio
+async def test_delete_release_removes_the_torrent_the_release_had_when_it_was_deleted() -> None:
+    """A re-grab swaps the torrent of a release: the one it has now is the one to remove."""
+
+    fresh = replace(make_release_record("rel-1", request_ids=["req-1"]), info_hash="new-hash")
+
+    class RegrabbedMeanwhile(FakeReleaseRepository):
+        async def get_release(self, release_id: str) -> ReleaseRecord | None:
+            return replace(fresh, info_hash="old-hash")
+
+    download_service = FakeDownloadService()
+    use_case = build_delete_release_use_case(
+        RegrabbedMeanwhile({fresh.id: fresh}), download_service
+    )
+
+    await use_case.execute("rel-1")
+
+    assert download_service.deleted == ["new-hash"]
+
+
+@pytest.mark.asyncio
+async def test_replace_removes_the_torrent_the_release_has_when_it_is_deleted() -> None:
+    """A background re-grab can move the release to another torrent after the snapshot.
+
+    The snapshot was taken before the new grab; removing the torrent it names
+    would leave the release's current one in the client with nothing to own it.
+    """
+
+    stale = make_release_record("rel-existing", request_ids=["req-1"])
+    repository = FakeReleaseRepository({stale.id: stale})
+    download_service = FakeDownloadService()
+    recompute_state = stub_recompute_state()
+    replacer = build_existing_release_replacer(
+        repository, download_service, recompute_state=recompute_state
+    )
+
+    snapshot = await replacer.existing_for("req-1")
+    repository.releases[stale.id] = replace(stale, info_hash="regrabbed-hash")
+    await replacer.replace("req-1", snapshot)
+
+    assert download_service.deleted == ["regrabbed-hash"]
+    recompute_state.execute.assert_awaited_once_with(["req-1"])

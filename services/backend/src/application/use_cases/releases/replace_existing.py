@@ -49,8 +49,10 @@ class ExistingReleaseReplacer:
             # repository as it unlinks, not by the snapshot taken before the new
             # grab was made: the indexer and qBittorrent were asked in between,
             # and another request can have been linked to it meanwhile.
-            if await self._repository.unlink_request_or_delete(release.id, request_id):
-                await self._delete(release)
+            # What is deleted is the record read under the lock, not the snapshot:
+            # a re-grab may have moved the release to another torrent since.
+            if deleted := await self._repository.unlink_request_or_delete(release.id, request_id):
+                await self._delete(deleted)
             else:
                 await self._clear_unlinked(request_id, release.id)
 
