@@ -64,19 +64,31 @@ def test_parse_episode_reads_a_season_pack_folder_without_an_episode() -> None:
         ("Звёзды [03x05] [эфир от 05.12] (2026).mkv", 3, 5),
         ("Шоу.03\N{CYRILLIC CAPITAL LETTER HA}04.WEBRip.mkv", 3, 4),
         ("Шоу.03X04.WEBRip.mkv", 3, 4),
-        # Russian season and episode words, with varied separators.
-        ("Шоу 3 сезон 5 серия.mkv", 3, 5),
-        ("Шоу - сезон 3 серия 12.mkv", 3, 12),
-        ("Шоу.сезон.3.серия.5.mkv", 3, 5),
-        ("Шоу_Сезон_2_Серии_07.mkv", 2, 7),
     ],
 )
-def test_parse_episode_reads_cyrillic_and_russian_numbering(
-    path: str, season: int, episode: int
-) -> None:
+def test_parse_episode_reads_cyrillic_x_numbering(path: str, season: int, episode: int) -> None:
     parsed = parse_episode(path)
 
     assert (parsed.season, parsed.episode) == (season, episode)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # Russian season and episode words are not read as an episode: a pack of
+        # episodes stays unparsed, as it was before the Cyrillic x was added.
+        "Шоу 1 сезон 8 серий 1080p.mkv",
+        "Шоу Сезон 1 Серии 1-10.mkv",
+    ],
+)
+def test_parse_episode_leaves_russian_season_words_unparsed(path: str) -> None:
+    parsed = parse_episode(path)
+
+    assert (parsed.season, parsed.episode) == (None, None)
+
+
+def test_parse_seasons_ignores_russian_season_words() -> None:
+    assert parse_seasons("1 сезон 5 серия 720p") == set()
 
 
 @pytest.mark.parametrize(

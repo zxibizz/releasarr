@@ -40,18 +40,6 @@ class ParsedEpisode:
 # Ordered strongest-first: an explicit ``S01E02`` beats anything we infer later.
 _SEASON_EPISODE_PATTERNS = (
     re.compile(r"(?<![a-z0-9])s(?P<season>\d{1,3})[\s._-]*e(?P<episode>\d{1,3})(?!\d)", re.I),
-    # Russian trackers: ``Шоу 3 сезон 5 серия`` (episode before the word) and
-    # ``Шоу - сезон 3 серия 5`` (episode after it).
-    re.compile(
-        r"(?<!\d)(?P<season>\d{1,3})[\s._-]*сезон[^\W\d_]*[\s._-]*"
-        r"(?P<episode>\d{1,3})[\s._-]*сери[^\W\d_]*",
-        re.I,
-    ),
-    re.compile(
-        r"сезон[^\W\d_]*[\s._-]*(?P<season>\d{1,3})[\s._-]*"
-        r"сери[^\W\d_]*[\s._-]*(?P<episode>\d{1,3})(?!\d)",
-        re.I,
-    ),
     re.compile(
         r"season[\s._-]*(?P<season>\d{1,3})[\s._-]*(?:episode|ep)[\s._-]*(?P<episode>\d{1,3})(?!\d)",
         re.I,
