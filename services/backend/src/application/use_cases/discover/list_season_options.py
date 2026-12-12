@@ -20,7 +20,7 @@ _logger = get_logger(LogComponent.USECASE_SEASON_OPTIONS)
 
 @dataclass(slots=True)
 class _EpisodeCounts:
-    """One season's episodes, counted from Sonarr's episode list."""
+    """One season's aired episodes, and how many of those hold a file."""
 
     aired: int = 0
     with_files: int = 0
@@ -103,7 +103,11 @@ class ListSeasonOptionsUseCase:
         )
 
     async def _count_episodes(self, series_id: int) -> dict[int, _EpisodeCounts] | None:
-        """Count what aired and what is held, per season, or None if Sonarr will not say.
+        """Count what aired and how much of it is held, per season.
+
+        None if Sonarr will not say. A file for an episode yet to air, or one
+        without a date, is not counted: it would stand in for an aired episode
+        that is still missing.
 
         The episodes are asked for because the season statistics cannot answer:
         the episode count of an unmonitored season takes in only the episodes
@@ -122,10 +126,11 @@ class ListSeasonOptionsUseCase:
         now = datetime.now(UTC)
         counts: dict[int, _EpisodeCounts] = {}
         for episode in episodes:
+            if episode.air_date is None or episode.air_date > now:
+                continue
             season = counts.setdefault(episode.season_number, _EpisodeCounts())
-            if episode.air_date is not None and episode.air_date <= now:
-                season.aired += 1
-            if episode.has_file:
+            season.aired += 1
+            if episode.has_file or episode.file_id is not None:
                 season.with_files += 1
         return counts
 
@@ -153,7 +158,7 @@ class ListSeasonOptionsUseCase:
         option.with_files = held.with_files
         # A season yet to air is monitored, holds nothing and has nothing to
         # hold: downloaded it is not.
-        option.downloaded = held.aired > 0 and held.with_files >= held.aired
+        option.downloaded = held.aired > 0 and held.with_files == held.aired
         return option
 
     def _looks_downloaded(self, details: SeriesDetails, season_number: int) -> bool:

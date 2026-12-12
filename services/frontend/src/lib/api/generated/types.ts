@@ -1810,7 +1810,7 @@ export interface components {
             /** @default false */
             requested: boolean;
             /**
-             * @description Whether at least one episode of the season has aired and `with_files` is no less than `aired`. False for a season yet to air, which has nothing to hold.
+             * @description Whether at least one episode of the season has aired and every aired one has a file, that is `with_files` equals `aired`. False for a season yet to air, which has nothing to hold.
              * @default false
              */
             downloaded: boolean;

@@ -193,6 +193,36 @@ async def test_an_episode_without_a_date_has_not_aired() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_file_for_an_episode_yet_to_air_does_not_stand_in_for_a_missing_one() -> None:
+    """Ten episodes, eight aired; held are the first seven of them and the ninth."""
+
+    episodes = season_episodes(1, aired=8, unaired=2, held=(*range(1, 7), 9))
+    # Known to Sonarr by its file id alone, and held all the same.
+    episodes[6].file_id = 70
+    sonarr = library_sonarr(seasons={1: (8, False)}, episodes=episodes)
+
+    (season,) = (await build_use_case(sonarr=sonarr).execute(555)).seasons
+
+    assert (season.aired, season.with_files) == (8, 7)
+    assert season.downloaded is False
+
+
+@pytest.mark.asyncio
+async def test_a_file_for_an_episode_without_a_date_is_not_counted() -> None:
+    sonarr = library_sonarr(
+        seasons={1: (2, False)},
+        episodes=[
+            *season_episodes(1, aired=1),
+            SonarrEpisode(id=102, season_number=1, episode_number=2, has_file=True),
+        ],
+    )
+
+    (season,) = (await build_use_case(sonarr=sonarr).execute(555)).seasons
+
+    assert (season.aired, season.with_files, season.downloaded) == (1, 0, False)
+
+
+@pytest.mark.asyncio
 async def test_the_episodes_are_read_once_for_the_whole_series() -> None:
     sonarr = library_sonarr(seasons={1: (1, True), 2: (1, True), 3: (1, True)}, episodes=[])
 

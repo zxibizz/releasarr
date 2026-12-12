@@ -4165,9 +4165,9 @@ components:
           type: boolean
           default: false
           description: >-
-            Whether at least one episode of the season has aired and `with_files`
-            is no less than `aired`. False for a season yet to air, which has
-            nothing to hold.
+            Whether at least one episode of the season has aired and every aired
+            one has a file, that is `with_files` equals `aired`. False for a
+            season yet to air, which has nothing to hold.
         request_id:
           type: string
           nullable: true
@@ -4185,7 +4185,9 @@ components:
           type: integer
           nullable: true
           description: >-
-            Episodes of the season Sonarr holds a file for. Null where `aired` is.
+            How many of the `aired` episodes Sonarr holds a file for. A file for
+            an episode yet to air, or one without a date, is not counted. Null
+            where `aired` is.
     SeriesSeasonsResponse:
       type: object
       required: [seasons]
