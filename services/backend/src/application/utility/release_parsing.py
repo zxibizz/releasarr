@@ -104,10 +104,10 @@ _DATE_PATTERN = re.compile(
     r")(?!\d)"
 )
 
-# A folder named after a season: ``Season 2``, ``S02`` or the Russian word for season
-# with a number. The apostrophe guard keeps titles such as ``Ocean's 8`` from counting.
+# A folder named after a season and nothing else: ``Season 2``, ``S02`` or the Russian word
+# for season with a number. A title that merely contains one (``Open Season 2``) is not.
 _SEASON_FOLDER_PATTERN = re.compile(
-    r"(?<![^\W_])(?:(?:season|series|saison|temporada|\u0441\u0435\u0437\u043e\u043d)[\s._-]*\d|(?<!')s\d)",
+    r"[\s._]*(?:(?:season|series|saison|temporada|\u0441\u0435\u0437\u043e\u043d)[\s._-]*|s)\d{1,3}[\s._]*",
     re.I,
 )
 
@@ -181,20 +181,26 @@ def parse_year(name: str, path: str | None = None) -> int | None:
     return None
 
 
-def parse_air_date(name: str, path: str | None = None) -> date | None:
-    """Recover the full calendar date a file name carries.
-
-    Only the file name counts, and only a date with its year. Two different
-    dates in one name give nothing, as there is no telling which one is meant.
-    """
+def parse_dates(name: str, path: str | None = None) -> frozenset[date]:
+    """Every full calendar date a file name carries. Folders do not count."""
 
     segments = _segments(path or name)
     if not segments:
-        return None
+        return frozenset()
 
     stem = os.path.splitext(segments[-1])[0]
-    dates = {found for match in _DATE_PATTERN.finditer(stem) if (found := _to_date(match))}
-    return dates.pop() if len(dates) == 1 else None
+    return frozenset(found for match in _DATE_PATTERN.finditer(stem) if (found := _to_date(match)))
+
+
+def parse_air_date(name: str, path: str | None = None) -> date | None:
+    """Recover the full calendar date a file name carries.
+
+    Only a date with its year counts. Two different dates in one name give
+    nothing, as there is no telling which one is meant.
+    """
+
+    dates = parse_dates(name, path)
+    return next(iter(dates)) if len(dates) == 1 else None
 
 
 def natural_sort_key(value: str) -> tuple[str | int, ...]:
@@ -210,6 +216,7 @@ def parse_episode(
     *,
     season_hint: int | None = None,
     ignore_title_numbers: frozenset[int] = frozenset(),
+    keep_dates: bool = False,
 ) -> ParsedEpisode:
     """Recover season/episode numbers from a release file.
 
@@ -219,7 +226,9 @@ def parse_episode(
     itself be a relative path, as torrent file listings usually are.
 
     A name carrying a date gives an episode only when it spells one out
-    (``S01E02``, ``1x02``, ``E02``): its bare numbers are never read.
+    (``S01E02``, ``1x02``, ``E02``): its bare numbers are never read. A caller
+    that knows the date tells nothing about the episode passes ``keep_dates``,
+    and the name is then read as if the date were any other text.
 
     A bare number is only read as the episode once the season is settled, since
     on its own it is as likely to be part of the title. ``season_hint`` lets a
@@ -239,7 +248,7 @@ def parse_episode(
 
     # A date is not a source of numbers: ``12.12.2026`` is not episode 12.
     raw_stem = os.path.splitext(segments[-1])[0]
-    stem = _strip_dates(raw_stem)
+    stem = raw_stem if keep_dates else _strip_dates(raw_stem)
     dated = stem != raw_stem
     directories = _segments(path)[:-1] if path else segments[:-1]
 
@@ -255,7 +264,7 @@ def parse_episode(
     if episode is None:
         episode = _match_episode(stem)
     if episode is None and not dated and (season is not None or season_hint is not None):
-        episode = _match_loose_episode(stem, ignore_title_numbers)
+        episode = _match_loose_episode(stem, ignore_title_numbers, keep_dates=keep_dates)
 
     return _validated(season, episode)
 
@@ -275,7 +284,7 @@ def in_season_folder(name: str, path: str | None = None) -> bool:
     """Whether any folder around the file is named after a season."""
 
     directories = _segments(path or name)[:-1]
-    return any(_SEASON_FOLDER_PATTERN.search(directory) for directory in directories)
+    return any(_SEASON_FOLDER_PATTERN.fullmatch(directory) for directory in directories)
 
 
 def parse_seasons(path: str) -> set[int]:
@@ -328,16 +337,18 @@ def _match_episode(stem: str) -> int | None:
     return int(match.group("episode")) if match else None
 
 
-def loose_episode_candidates(stem: str) -> set[int]:
+def loose_episode_candidates(stem: str, *, keep_dates: bool = False) -> set[int]:
     """Every bare number in a name that could be read as an episode."""
 
-    cleaned = _JUNK_PATTERN.sub(" ", _strip_dates(stem))
+    cleaned = _JUNK_PATTERN.sub(" ", stem if keep_dates else _strip_dates(stem))
     return {int(match.group("episode")) for match in _LOOSE_EPISODE_PATTERN.finditer(cleaned)}
 
 
 def _match_loose_episode(
     stem: str,
     ignore_title_numbers: frozenset[int] = frozenset(),
+    *,
+    keep_dates: bool = False,
 ) -> int | None:
     """Read a bare number as the episode, but only when it is unambiguous.
 
@@ -346,7 +357,7 @@ def _match_loose_episode(
     that happens to match must still resolve.
     """
 
-    candidates = loose_episode_candidates(stem)
+    candidates = loose_episode_candidates(stem, keep_dates=keep_dates)
     if ignore_title_numbers:
         candidates = candidates - ignore_title_numbers or candidates
     if len(candidates) != 1:
@@ -414,6 +425,7 @@ __all__ = [
     "natural_sort_key",
     "normalize_title",
     "parse_air_date",
+    "parse_dates",
     "parse_episode",
     "parse_seasons",
     "parse_year",

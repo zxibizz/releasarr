@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -22,6 +23,7 @@ from src.application.utility.release_parsing import (
     natural_sort_key,
     normalize_title,
     parse_air_date,
+    parse_dates,
     parse_episode,
     parse_year,
 )
@@ -42,10 +44,14 @@ AirDates = Mapping[date, Collection[AiredEpisode]]
 
 @dataclass(slots=True)
 class _Context:
-    """Episode numbering carried over from the previous file in a folder."""
+    """Episode numbering carried over from the previous file in a folder.
+
+    ``shared_dates`` are the dates more than one file of the release carries.
+    """
 
     seasons: dict[str, int]
     episodes: dict[tuple[str, int], int]
+    shared_dates: frozenset[date]
 
 
 class ReleaseFileMatcher:
@@ -67,6 +73,10 @@ class ReleaseFileMatcher:
     that date alone, and only when exactly one episode aired on it. Such a file is
     never numbered by counting on from its neighbours, nor do they count on from
     it, on this run or a later one.
+
+    All of that holds only for a date that tells the file apart. One that several
+    files of the release carry (the day a pack was put together) says nothing
+    about the episode, and those files are read as if it were any other text.
     """
 
     def autocomplete(
@@ -81,8 +91,8 @@ class ReleaseFileMatcher:
         by_season = self._index_by_season(candidates)
         sole_season = next(iter(by_season)) if len(by_season) == 1 else None
         movies = [request for request in candidates if request.media_type is MediaType.MOVIE]
-        context = _Context(seasons={}, episodes={})
-        title_numbers = self._title_numbers(files)
+        context = _Context(seasons={}, episodes={}, shared_dates=self._shared_dates(files))
+        title_numbers = self._title_numbers(files, context.shared_dates)
         updates: list[FileMappingUpdateData] = []
         unresolved: list[ReleaseFileRecord] = []
 
@@ -107,7 +117,7 @@ class ReleaseFileMatcher:
                 air_dates or {},
             )
             if resolved is None:
-                if not self._is_episode_file(file):
+                if not self._is_episode_file(file, context.shared_dates):
                     unresolved.append(file)
                 continue
             if resolved == file.mapping:
@@ -127,10 +137,12 @@ class ReleaseFileMatcher:
     def needs_air_dates(self, files: Sequence[ReleaseFileRecord]) -> bool:
         """Whether any file still without an episode can only be matched by date."""
 
+        shared_dates = self._shared_dates(files)
         return any(
             not file.ignored
             and is_video_file(file.name)
             and (file.mapping is None or file.mapping.episode is None)
+            and not self._has_shared_date(file, shared_dates)
             and is_date_named(file.name, file.path)
             and parse_air_date(file.name, file.path) is not None
             for file in files
@@ -140,13 +152,33 @@ class ReleaseFileMatcher:
         """Return the season numbers detectable from a release's video files."""
 
         seasons: set[int] = set()
+        shared_dates = self._shared_dates(files)
         for file in files:
             if file.ignored or not is_video_file(file.name):
                 continue
-            season = parse_episode(file.name, file.path).season
+            keep_dates = self._has_shared_date(file, shared_dates)
+            season = parse_episode(file.name, file.path, keep_dates=keep_dates).season
             if season is not None:
                 seasons.add(season)
         return seasons
+
+    def _shared_dates(self, files: Sequence[ReleaseFileRecord]) -> frozenset[date]:
+        """Dates carried by two or more video files of the release.
+
+        Counted whatever the files are mapped to: the matcher writes mappings
+        itself, and a later run has to reach the same answer as the first.
+        """
+
+        counts = Counter(
+            day
+            for file in files
+            if not file.ignored and is_video_file(file.name)
+            for day in parse_dates(file.name, file.path)
+        )
+        return frozenset(day for day, count in counts.items() if count > 1)
+
+    def _has_shared_date(self, file: ReleaseFileRecord, shared_dates: frozenset[date]) -> bool:
+        return not shared_dates.isdisjoint(parse_dates(file.name, file.path))
 
     def _is_movie_file(self, file: ReleaseFileRecord) -> bool:
         """Keep a file someone already declared a movie out of the series pass.
@@ -157,7 +189,7 @@ class ReleaseFileMatcher:
 
         return file.mapping is not None and file.mapping.mapping_type is MediaType.MOVIE
 
-    def _is_episode_file(self, file: ReleaseFileRecord) -> bool:
+    def _is_episode_file(self, file: ReleaseFileRecord, shared_dates: frozenset[date]) -> bool:
         """Report whether a file names an episode outright.
 
         So does a dated file in a season folder. Such a file belongs to a season
@@ -166,14 +198,18 @@ class ReleaseFileMatcher:
         of a title ("Ocean's 8").
         """
 
-        parsed = parse_episode(file.name, file.path)
+        keep_dates = self._has_shared_date(file, shared_dates)
+        parsed = parse_episode(file.name, file.path, keep_dates=keep_dates)
         if parsed.season is not None and parsed.episode is not None:
             return True
+        if keep_dates:
+            return False
         return is_date_named(file.name, file.path) and in_season_folder(file.name, file.path)
 
     def _title_numbers(
         self,
         files: Sequence[ReleaseFileRecord],
+        shared_dates: frozenset[date],
     ) -> dict[str, frozenset[int]]:
         """Numbers every video file in a folder repeats, keyed by that folder.
 
@@ -185,13 +221,17 @@ class ReleaseFileMatcher:
 
         by_directory: dict[str, list[set[int]]] = {}
         for file in files:
+            if not is_video_file(file.name):
+                continue
             # The numbers of a dated name are never read, so they say nothing
             # about which numbers belong to the title.
-            if not is_video_file(file.name) or is_date_named(file.name, file.path):
+            keep_dates = self._has_shared_date(file, shared_dates)
+            if not keep_dates and is_date_named(file.name, file.path):
                 continue
             directory = os.path.dirname(file.path or file.name)
             stem = os.path.splitext(os.path.basename(file.path or file.name))[0]
-            by_directory.setdefault(directory, []).append(loose_episode_candidates(stem))
+            candidates = loose_episode_candidates(stem, keep_dates=keep_dates)
+            by_directory.setdefault(directory, []).append(candidates)
 
         return {
             directory: frozenset(set.intersection(*candidate_sets))
@@ -211,6 +251,7 @@ class ReleaseFileMatcher:
     ) -> ReleaseFileMapping | None:
         directory = os.path.dirname(file.path or file.name)
         mapping = file.mapping
+        keep_dates = self._has_shared_date(file, context.shared_dates)
 
         # The season to assume when the name itself never states one. Handing it
         # to the parser is what lets a bare number read as the episode: alone it
@@ -226,12 +267,13 @@ class ReleaseFileMatcher:
             file.path,
             season_hint=hint,
             ignore_title_numbers=title_numbers.get(directory, frozenset()),
+            keep_dates=keep_dates,
         )
 
         season = self._first_of(mapping.season if mapping else None, parsed.season, hint)
 
         # A number spelled out in the name always outranks the date.
-        date_named = is_date_named(file.name, file.path)
+        date_named = not keep_dates and is_date_named(file.name, file.path)
         if date_named and (mapping is None or mapping.episode is None):
             aired_on = parse_air_date(file.name, file.path)
             aired = air_dates.get(aired_on, ()) if aired_on else ()

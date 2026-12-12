@@ -7,6 +7,7 @@ from datetime import date
 import pytest
 
 from src.application.utility.release_parsing import (
+    in_season_folder,
     is_video_file,
     loose_episode_candidates,
     movie_titles,
@@ -326,3 +327,23 @@ def test_parse_episode_never_reads_a_shared_title_number_from_a_dated_name() -> 
 )
 def test_parse_episode_reads_no_bare_number_from_a_dated_name(path: str) -> None:
     assert parse_episode(path, season_hint=1).episode is None
+
+
+@pytest.mark.parametrize(
+    ("folder", "expected"),
+    [
+        ("Season 2", True),
+        ("season_02", True),
+        (" S02 ", True),
+        ("S2.", True),
+        ("\u0421\u0435\u0437\u043e\u043d 2", True),
+        ("Open Season 2", False),
+        ("Films s2000", False),
+        ("Season 2 Extras", False),
+    ],
+)
+def test_in_season_folder_takes_only_a_folder_named_after_a_season(
+    folder: str,
+    expected: bool,
+) -> None:
+    assert in_season_folder(f"{folder}/Show 12.12.2026.mkv") is expected
