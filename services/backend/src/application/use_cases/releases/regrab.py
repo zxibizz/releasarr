@@ -35,7 +35,10 @@ from src.application.use_cases.indexers.list_indexers import derive_health
 from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.exceptions import ReleaseRegrabRejectedError
 from src.application.use_cases.releases.grab import to_release_files
-from src.application.use_cases.releases.torrent_removal import adds_torrent
+from src.application.use_cases.releases.torrent_removal import (
+    adds_torrent,
+    delete_torrent_if_unused,
+)
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.utility.torrent import parse_torrent
 from src.application.utility.torrent_files import reconcile_release_files
@@ -308,7 +311,7 @@ class ReleaseRegrapper:
         )
 
         # Update DB
-        await self._repository.update_release(
+        updated = await self._repository.update_release(
             release.id,
             info_hash=new_hash.upper(),
             torrent_added=torrent_added,
@@ -328,6 +331,22 @@ class ReleaseRegrapper:
             progress=0.0,
             completed_at=None,
         )
+        if not updated:
+            # Deleted while the replacement was being queued: nothing owns the
+            # new torrent, and the delete had already dealt with the old one.
+            await delete_torrent_if_unused(
+                replace(release, info_hash=new_hash.upper(), torrent_added=torrent_added),
+                repository=self._repository,
+                download_service=self._download_service,
+            )
+            self._log_for_requests(
+                self._logger.warning,
+                "Release was deleted during a re-grab, the replacement torrent was removed",
+                release,
+                release_name=match.release_name,
+                new_hash=new_hash.upper(),
+            )
+            return False
 
         if reconciliation is not None:
             await self._settle_files(release, reconciliation)

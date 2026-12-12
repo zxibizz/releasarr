@@ -843,3 +843,48 @@ async def test_regrab_leaves_the_not_listed_warning_alone_when_the_indexer_canno
     assert [code for code, _, _ in warning_repository.calls] == [
         RequestWarningCode.REGRAB_INDEXER_UNAVAILABLE
     ]
+
+
+class VanishedReleaseRepository(FakeReleaseRepository):
+    """A release deleted by someone else while the re-grab was queueing its replacement."""
+
+    async def update_release(self, release_id: str, **kwargs: object) -> bool:
+        return False
+
+    async def get_releases_by_info_hash(self, info_hash: str) -> list[ReleaseRecord]:
+        return []
+
+
+class FakeQbittorrent(FakeDownloadService):
+    """Keeps the torrents it was given, as the client does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.torrents: set[str] = set()
+
+    async def queue_download(
+        self,
+        request_id: str,
+        release_id: str,
+        magnet_link: str,
+        torrent_bytes: bytes | None = None,
+    ) -> QueuedDownload:
+        self.torrents.add(magnet_link.rsplit(":", 1)[-1].upper())
+        return await super().queue_download(request_id, release_id, magnet_link, torrent_bytes)
+
+    async def delete_download(self, release_id: str, *, delete_files: bool = True) -> None:
+        self.torrents.discard(release_id.upper())
+
+    async def has_torrent(self, info_hash: str) -> bool:
+        return info_hash.upper() in self.torrents
+
+
+async def test_a_release_deleted_during_a_regrab_leaves_no_torrent_behind() -> None:
+    repository = VanishedReleaseRepository(make_release())
+    download_service = FakeQbittorrent()
+
+    use_case = build_use_case(repository, FakeSearchService(make_match()), download_service)
+    await use_case.execute()
+
+    assert len(download_service.calls) == 1
+    assert download_service.torrents == set()
