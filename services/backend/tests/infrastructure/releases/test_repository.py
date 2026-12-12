@@ -838,7 +838,6 @@ def _file_record(file_id: str) -> ReleaseFileRecord:
 
 
 _WRITES: dict[str, Callable[[SqlAlchemyReleaseRepository, str], Awaitable[object]]] = {
-    "unlink_request": lambda repo, rid: repo.unlink_request(rid, "req-1"),
     "unlink_request_or_delete": lambda repo, rid: repo.unlink_request_or_delete(rid, "req-1"),
     "delete_release": lambda repo, rid: repo.delete_release(rid),
     "update_file_mappings": lambda repo, rid: repo.update_file_mappings(
@@ -847,6 +846,16 @@ _WRITES: dict[str, Callable[[SqlAlchemyReleaseRepository, str], Awaitable[object
     "sync_release_files": lambda repo, rid: repo.sync_release_files(
         rid, FileReconciliation(matched=[], added=[_file_record("file-2")], missing=[])
     ),
+    "record_file_imports": lambda repo, rid: repo.record_file_imports(
+        rid,
+        [
+            FileImportUpdateData(
+                file_id="file-1",
+                last_import=ReleaseFileImport(target_id="t", arr_file_id=1, size_bytes=1),
+            )
+        ],
+    ),
+    "update_release": lambda repo, rid: repo.update_release(rid, regrab_checked_at=None),
 }
 
 
@@ -896,6 +905,43 @@ async def test_a_write_to_a_release_that_is_gone_answers_as_for_one_never_there(
     )
     assert await repository.delete_release("rel-1") is None
     assert await repository.unlink_request_or_delete("rel-1", "req-1") is None
+    assert await repository.update_release("rel-1", regrab_checked_at=None) is False
+    assert (
+        await repository.record_file_imports(
+            "rel-1",
+            [
+                FileImportUpdateData(
+                    file_id="file-1",
+                    last_import=ReleaseFileImport(target_id="t", arr_file_id=1, size_bytes=1),
+                )
+            ],
+        )
+        is None
+    )
+
+
+async def test_a_write_that_never_reads_the_links_does_not_load_them(
+    repository: SqlAlchemyReleaseRepository,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+    engine: AsyncEngine,
+) -> None:
+    """``requests`` is eager on the model, so skipping it takes ``lazyload``."""
+
+    await _seed_locked_release(repository, seed_requests)
+    statements: list[str] = []
+
+    def count(conn: object, cursor: object, statement: str, *rest: object) -> None:
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count)
+    try:
+        await repository.update_release("rel-1", regrab_checked_at=None)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count)
+
+    selects = [stmt for stmt in statements if stmt.lstrip().upper().startswith("SELECT")]
+    assert len(selects) == 2  # the release, and its files
+    assert not any("release_request_links" in stmt for stmt in selects)
 
 
 async def test_delete_release_returns_the_record_it_deleted_with_its_requests(

@@ -86,21 +86,16 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
     async def delete_release(self, release_id: str) -> ReleaseRecord | None:
         return self.releases.pop(release_id, None)
 
-    async def unlink_request(self, release_id: str, request_id: str) -> bool:
-        record = self.releases.get(release_id)
-        if record is None:
-            return False
-        record.request_ids = [rid for rid in record.request_ids if rid != request_id]
-        return True
-
     async def unlink_request_or_delete(
         self, release_id: str, request_id: str
     ) -> ReleaseRecord | None:
         before = self.releases.get(release_id)
         snapshot = replace(before, request_ids=list(before.request_ids)) if before else None
-        if not await self.unlink_request(release_id, request_id):
+        record = self.releases.get(release_id)
+        if record is None:
             return None
-        if self.releases[release_id].request_ids:
+        record.request_ids = [rid for rid in record.request_ids if rid != request_id]
+        if record.request_ids:
             return None
         await self.delete_release(release_id)
         return snapshot

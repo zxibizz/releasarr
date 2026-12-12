@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Select, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import lazyload, selectinload
 
 from src.application.interfaces.releases import (
     MANUAL_SOURCE,
@@ -156,15 +156,6 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             await session.delete(release)
             return record
 
-    async def unlink_request(self, release_id: str, request_id: str) -> bool:
-        async with self.db.transaction() as session:
-            release = await self._load_locked(session, release_id)
-            if release is None:
-                return False
-            self._unlink(release, request_id)
-            await session.flush()
-            return True
-
     async def unlink_request_or_delete(
         self, release_id: str, request_id: str
     ) -> ReleaseRecord | None:
@@ -199,8 +190,14 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
         """
 
         options = [selectinload(models.Release.files)]
-        if with_requests:
-            options.append(selectinload(models.Release.requests))
+        # Left to the mapper, ``requests`` is loaded eagerly whatever is asked
+        # here; ``lazyload`` is what makes a write that never reads the links
+        # skip them.
+        options.append(
+            selectinload(models.Release.requests)
+            if with_requests
+            else lazyload(models.Release.requests)
+        )
         return await session.get(
             models.Release,
             release_id,
@@ -307,11 +304,12 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             return
 
         async with self.db.transaction() as session:
-            stmt = select(models.ReleaseFile).where(
-                models.ReleaseFile.release_id == release_id,
-                models.ReleaseFile.id.in_([update.file_id for update in updates]),
-            )
-            files = {file.id: file for file in (await session.execute(stmt)).scalars()}
+            release = await self._load_locked(session, release_id, with_requests=False)
+            if release is None:
+                # Deleted while the export ran: nothing is left to remember
+                # the import on.
+                return
+            files = {file.id: file for file in release.files}
             for update in updates:
                 file = files.get(update.file_id)
                 if file is None:
@@ -432,7 +430,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
 
     async def update_release(self, release_id: str, **kwargs: object) -> bool:
         async with self.db.transaction() as session:
-            release = await session.get(models.Release, release_id)
+            release = await self._load_locked(session, release_id, with_requests=False)
             if release is None:
                 return False
 

@@ -188,6 +188,20 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
 
     async def delete_request(self, request_id: str) -> bool:
         async with self.db.transaction() as session:
+            # Releases are locked before the request goes, in id order. A write
+            # to a release holds it, then a file of it, then takes a key share
+            # on the request it links; the delete below waits on that file
+            # (ON DELETE SET NULL) while holding the request, which is a
+            # deadlock unless the delete queues on the release first.
+            linked = select(models.RELEASE_REQUEST_LINKS.c.release_id).where(
+                models.RELEASE_REQUEST_LINKS.c.request_id == request_id
+            )
+            await session.execute(
+                select(models.Release.id)
+                .where(models.Release.id.in_(linked))
+                .order_by(models.Release.id)
+                .with_for_update()
+            )
             request = await session.get(models.MediaRequest, request_id)
             if request is None:
                 return False

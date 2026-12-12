@@ -6,6 +6,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -13,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
@@ -20,11 +23,13 @@ from src.application.interfaces.media_requests import (
     MediaLocalization,
     UpdateMediaRequestData,
 )
+from src.application.interfaces.releases import CreateReleaseData
 from src.db import Base
 from src.db.session import DBManager
 from src.domain import models
 from src.domain.enums import MediaRequestStatus, MediaType, RequestSort, RequestWarningCode
 from src.infrastructure.media_requests.repository import SqlAlchemyMediaRequestRepository
+from src.infrastructure.releases.repository import SqlAlchemyReleaseRepository
 
 
 @pytest.fixture()
@@ -255,6 +260,51 @@ async def test_delete_request_removes_row(
 
     assert await repository.delete_request("req-1") is True
     assert await repository.get_request("req-1") is None
+
+
+@pytest.mark.asyncio
+async def test_delete_request_locks_the_releases_it_links_first_in_id_order(
+    repository: SqlAlchemyMediaRequestRepository,
+    db_manager: DBManager,
+    seed_request: Callable[[str, MediaRequestStatus, MediaType], Awaitable[None]],
+) -> None:
+    """A write to a release holds it, then its file, then a key share on the request.
+
+    The delete waits on that file (ON DELETE SET NULL) while holding the
+    request, so on PostgreSQL it has to queue on the releases first, and in one
+    order. SQLite ignores FOR UPDATE; the statement sent is what is checked.
+    """
+
+    await seed_request("req-1", MediaRequestStatus.PENDING, MediaType.MOVIE)
+    releases = SqlAlchemyReleaseRepository(db=db_manager)
+    for release_id in ("rel-b", "rel-a", "rel-c"):
+        await releases.create_release(
+            CreateReleaseData(
+                magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12&dn=R",
+                request_ids=["req-1"],
+                name=release_id,
+                id=release_id,
+                source="TestIndexer",
+                quality="1080p",
+                files=[],
+            )
+        )
+
+    seen: list[str] = []
+
+    def listener(state: ORMExecuteState) -> None:
+        if state.is_select and state.statement.column_descriptions[0]["entity"] is models.Release:
+            seen.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    event.listen(Session, "do_orm_execute", listener)
+    try:
+        assert await repository.delete_request("req-1") is True
+    finally:
+        event.remove(Session, "do_orm_execute", listener)
+
+    assert seen
+    assert seen[0].rstrip().endswith("ORDER BY releases.id FOR UPDATE")
+    assert await releases.get_release("rel-a") is not None  # only the links go
 
 
 async def _seed_titled(

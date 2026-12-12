@@ -300,14 +300,6 @@ class ReleaseRepository(Protocol):
         an earlier read that a re-grab or a new link can have outdated.
         """
 
-    async def unlink_request(self, release_id: str, request_id: str) -> bool:
-        """Detach a request from a release without touching the release itself.
-
-        Used when replacing a request's releases: a release shared with other
-        requests must survive, only the link to this one goes - and the files
-        mapped to it are left out of the release from then on.
-        """
-
     async def unlink_request_or_delete(
         self, release_id: str, request_id: str
     ) -> ReleaseRecord | None:
