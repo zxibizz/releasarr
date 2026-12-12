@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
@@ -321,6 +321,7 @@ class SonarrHttpClient(ArrHttpClient, SonarrService):
                     episode_number=int(item.get("episodeNumber") or 0),
                     title=str(item.get("title") or ""),
                     air_date=self._air_date(item),
+                    calendar_air_date=self._calendar_air_date(item),
                     has_file=bool(item.get("hasFile")),
                     file_size=self._file_size(item),
                     file_id=self._file_id(item),
@@ -374,6 +375,15 @@ class SonarrHttpClient(ArrHttpClient, SonarrService):
         except ValueError:
             return None
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+    def _calendar_air_date(self, item: dict[str, Any]) -> date | None:
+        text = item.get("airDate")
+        if not isinstance(text, str) or not text:
+            return None
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return None
 
     async def get_import_history(self, series_id: int) -> list[ArrImportEvent]:
         data = await self._request(

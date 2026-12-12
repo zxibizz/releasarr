@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -13,6 +13,7 @@ from src.application.interfaces.releases import (
     ReleaseRecord,
     ReleaseRequestSnapshot,
 )
+from src.application.interfaces.sonarr import SonarrEpisode
 from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.exceptions import ReleaseNotFoundError
@@ -22,7 +23,7 @@ from src.application.use_cases.releases.suggest_file_mappings import (
 from src.application.utility.file_matcher import ReleaseFileMatcher
 from src.domain.enums import MediaType, ReleaseStatus
 from tests.builders import stub_media_request_repository
-from tests.fakes import NO_GRABBERS
+from tests.fakes import NO_GRABBERS, FakeSonarrService
 
 
 def make_file(file_id: str, path: str) -> ReleaseFileRecord:
@@ -94,12 +95,14 @@ class FakeReleaseRepository:
 
 def build_use_case(
     repository: FakeReleaseRepository,
+    sonarr: FakeSonarrService | None = None,
 ) -> SuggestReleaseFileMappingsUseCase:
     auto_mapper = ReleaseAutoMapper(
         repository=repository,  # type: ignore[arg-type]
         file_matcher=ReleaseFileMatcher(),
         request_repository=stub_media_request_repository(),
         grabber_scopes=NO_GRABBERS,
+        sonarr=sonarr,  # type: ignore[arg-type]
     )
     return SuggestReleaseFileMappingsUseCase(
         repository=repository,  # type: ignore[arg-type]
@@ -181,3 +184,55 @@ async def test_an_unknown_release_is_rejected() -> None:
 
     with pytest.raises(ReleaseNotFoundError):
         await build_use_case(repository).execute("missing", RequestScope.unrestricted())
+
+
+def dated_release() -> ReleaseRecord:
+    return make_release(
+        files=[make_file("a", "Звёзды (05.12.2026).mkv")],
+        requests=[make_request("req-3", 3)],
+    )
+
+
+async def test_a_dated_file_is_matched_through_sonarr_air_dates() -> None:
+    episode = SonarrEpisode(
+        id=1,
+        season_number=3,
+        episode_number=5,
+        air_date=datetime(2026, 12, 4, 22, tzinfo=UTC),
+        calendar_air_date=date(2026, 12, 5),
+    )
+    sonarr = FakeSonarrService(episodes={42: [episode]})
+    repository = FakeReleaseRepository(dated_release())
+
+    suggestions = await build_use_case(repository, sonarr).execute(
+        "rel-1", RequestScope.unrestricted()
+    )
+
+    assert [(item.file_id, item.request_mapping.episode) for item in suggestions] == [("a", 5)]
+    assert sonarr.episode_reads == [42]
+
+
+async def test_sonarr_failing_leaves_a_dated_file_unmatched() -> None:
+    sonarr = FakeSonarrService()
+    sonarr.episodes_error = RuntimeError("Sonarr is down")
+    repository = FakeReleaseRepository(dated_release())
+
+    suggestions = await build_use_case(repository, sonarr).execute(
+        "rel-1", RequestScope.unrestricted()
+    )
+
+    assert suggestions == []
+
+
+async def test_sonarr_is_not_asked_for_numbered_files() -> None:
+    release = make_release(
+        files=[make_file("a", "Avatar.S01E01.mkv")],
+        requests=[make_request("req-1", 1)],
+    )
+    sonarr = FakeSonarrService()
+
+    await build_use_case(FakeReleaseRepository(release), sonarr).execute(
+        "rel-1", RequestScope.unrestricted()
+    )
+
+    assert sonarr.episode_reads == []

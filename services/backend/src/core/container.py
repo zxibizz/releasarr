@@ -796,6 +796,7 @@ class ReleaseUseCases:
             file_matcher=ReleaseFileMatcher(),
             request_repository=self._container.repositories.media_requests,
             grabber_scopes=self.grabber_scopes,
+            sonarr=self._container.services.sonarr,
         )
 
     @cached_property

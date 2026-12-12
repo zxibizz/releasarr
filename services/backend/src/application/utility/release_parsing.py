@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from datetime import date
 
 VIDEO_EXTENSIONS = frozenset(
     {
@@ -27,6 +28,8 @@ VIDEO_EXTENSIONS = frozenset(
 
 MAX_SEASON = 100
 MAX_EPISODE = 999
+MIN_DATE_YEAR = 1990
+MAX_DATE_YEAR = 2100
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +93,15 @@ _TAG_PATTERN = re.compile(rf"(?<![a-z0-9])(?:{_RELEASE_TAGS})(?![a-z0-9])", re.I
 _JUNK_PATTERN = re.compile(
     rf"(?<![a-z0-9])(?:{_RELEASE_TAGS}|(?:19|20)\d{{2}})(?![a-z0-9])",
     re.I,
+)
+
+# A full calendar date, ``05.12.2026`` or ``2026.12.05``, as weekly shows name their files.
+# The leading guard keeps the episode of ``S01E05.12.2026`` from being taken for a day.
+_DATE_PATTERN = re.compile(
+    r"(?<![^\W_])(?:"
+    r"(?P<day>\d{2})(?P<sep>[._-])(?P<month>\d{2})(?P=sep)(?P<year>\d{4})"
+    r"|(?P<iso_year>\d{4})(?P<iso_sep>[._-])(?P<iso_month>\d{2})(?P=iso_sep)(?P<iso_day>\d{2})"
+    r")(?!\d)"
 )
 
 _NATURAL_SPLIT_PATTERN = re.compile(r"(\d+)")
@@ -162,6 +174,22 @@ def parse_year(name: str, path: str | None = None) -> int | None:
     return None
 
 
+def parse_air_date(name: str, path: str | None = None) -> date | None:
+    """Recover the full calendar date a file name carries.
+
+    Only the file name counts, and only a date with its year. Two different
+    dates in one name give nothing, as there is no telling which one is meant.
+    """
+
+    segments = _segments(path or name)
+    if not segments:
+        return None
+
+    stem = os.path.splitext(segments[-1])[0]
+    dates = {found for match in _DATE_PATTERN.finditer(stem) if (found := _to_date(match))}
+    return dates.pop() if len(dates) == 1 else None
+
+
 def natural_sort_key(value: str) -> tuple[str | int, ...]:
     """Sort key that orders ``E9`` before ``E10`` instead of lexicographically."""
 
@@ -199,8 +227,10 @@ def parse_episode(
     if not segments:
         return ParsedEpisode()
 
-    stem = os.path.splitext(segments[-1])[0]
+    # A date is not a source of numbers: ``12.12.2026`` is not episode 12.
+    stem = _strip_dates(os.path.splitext(segments[-1])[0])
     directories = _segments(path)[:-1] if path else segments[:-1]
+    dated = parse_air_date(name, path) is not None
 
     season, episode = _match_pair(stem)
     if season is not None and episode is not None:
@@ -214,7 +244,7 @@ def parse_episode(
     if episode is None:
         episode = _match_episode(stem)
     if episode is None and (season is not None or season_hint is not None):
-        episode = _match_loose_episode(stem, ignore_title_numbers)
+        episode = _match_loose_episode(stem, ignore_title_numbers, dated=dated)
 
     return _validated(season, episode)
 
@@ -272,24 +302,28 @@ def _match_episode(stem: str) -> int | None:
 def loose_episode_candidates(stem: str) -> set[int]:
     """Every bare number in a name that could be read as an episode."""
 
-    cleaned = _JUNK_PATTERN.sub(" ", stem)
+    cleaned = _JUNK_PATTERN.sub(" ", _strip_dates(stem))
     return {int(match.group("episode")) for match in _LOOSE_EPISODE_PATTERN.finditer(cleaned)}
 
 
 def _match_loose_episode(
     stem: str,
     ignore_title_numbers: frozenset[int] = frozenset(),
+    *,
+    dated: bool = False,
 ) -> int | None:
     """Read a bare number as the episode, but only when it is unambiguous.
 
     A number every sibling file repeats is title text, not an episode: discount it,
     but only if doing so leaves something, since a genuinely single-episode name
-    that happens to match must still resolve.
+    that happens to match must still resolve. A dated name is the exception: its
+    date already tells the episode apart, so title text is never read as one.
     """
 
     candidates = loose_episode_candidates(stem)
     if ignore_title_numbers:
-        candidates = candidates - ignore_title_numbers or candidates
+        remaining = candidates - ignore_title_numbers
+        candidates = remaining if dated else remaining or candidates
     if len(candidates) != 1:
         return None
     episode = candidates.pop()
@@ -309,6 +343,24 @@ def _title_candidates(text: str) -> list[str]:
     candidates.append(text[: tag.start()] if tag else text)
 
     return candidates
+
+
+def _to_date(match: re.Match[str]) -> date | None:
+    year = int(match.group("year") or match.group("iso_year"))
+    month = int(match.group("month") or match.group("iso_month"))
+    day = int(match.group("day") or match.group("iso_day"))
+    if not MIN_DATE_YEAR <= year <= MAX_DATE_YEAR:
+        return None
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _strip_dates(stem: str) -> str:
+    """Blank out every real date, leaving look-alikes such as ``31.02.2026``."""
+
+    return _DATE_PATTERN.sub(lambda match: " " if _to_date(match) else match.group(0), stem)
 
 
 def _match_year(text: str) -> int | None:
@@ -334,6 +386,7 @@ __all__ = [
     "movie_titles",
     "natural_sort_key",
     "normalize_title",
+    "parse_air_date",
     "parse_episode",
     "parse_seasons",
     "parse_year",

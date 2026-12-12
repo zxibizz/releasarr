@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from datetime import date
 
 from loguru._logger import Logger
 
@@ -13,9 +14,10 @@ from src.application.interfaces.releases import (
     ReleaseRepository,
     ReleaseRequestSnapshot,
 )
+from src.application.interfaces.sonarr import SonarrService
 from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.releases.mapping_rights import GrabberScopes
-from src.application.utility.file_matcher import ReleaseFileMatcher
+from src.application.utility.file_matcher import AiredEpisode, ReleaseFileMatcher
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaType
 
@@ -35,12 +37,14 @@ class ReleaseAutoMapper:
         file_matcher: ReleaseFileMatcher,
         request_repository: MediaRequestRepository,
         grabber_scopes: GrabberScopes,
+        sonarr: SonarrService | None = None,
         logger: Logger | None = None,
     ) -> None:
         self._repository = repository
         self._file_matcher = file_matcher
         self._request_repository = request_repository
         self._grabber_scopes = grabber_scopes
+        self._sonarr = sonarr
         self._logger = logger or get_logger(LogComponent.USECASE_AUTO_MAPPING)
 
     async def apply(self, release: ReleaseRecord) -> list[ReleaseRequestSnapshot]:
@@ -121,14 +125,16 @@ class ReleaseAutoMapper:
         """
 
         candidates = await self.candidate_requests(release)
+        air_dates = await self._air_dates(release, candidates)
         if not scope.is_restricted:
-            return self._file_matcher.autocomplete(release.files, candidates), candidates
+            updates = self._file_matcher.autocomplete(release.files, candidates, air_dates)
+            return updates, candidates
 
         # Matched against every candidate and only then stripped of the others':
         # with theirs left out, a file that is theirs is the only one left for
         # the caller's season or movie, and is taken for it.
         before = {file.id: file.mapping for file in release.files}
-        updates = self._file_matcher.autocomplete(release.files, candidates)
+        updates = self._file_matcher.autocomplete(release.files, candidates, air_dates)
         owners = {request.id: request.owner_user_id for request in candidates}
         kept: list[FileMappingUpdateData] = []
         for update in updates:
@@ -144,6 +150,52 @@ class ReleaseAutoMapper:
                 continue
             kept.append(update)
         return kept, candidates
+
+    async def _air_dates(
+        self,
+        release: ReleaseRecord,
+        candidates: list[ReleaseRequestSnapshot],
+    ) -> dict[date, list[AiredEpisode]]:
+        """Index the candidates' episodes by broadcast day, for dated file names.
+
+        Sonarr is only asked when a file needs it. Should it fail for any series,
+        nothing is matched by date: a partial index could make an ambiguous date
+        look unique. The rest of the mapping carries on either way.
+        """
+
+        series_ids = {
+            request.sonarr_series_id
+            for request in candidates
+            if request.sonarr_series_id is not None
+        }
+        if (
+            self._sonarr is None
+            or not series_ids
+            or not self._file_matcher.needs_air_dates(release.files)
+        ):
+            return {}
+
+        index: dict[date, list[AiredEpisode]] = {}
+        try:
+            for series_id in sorted(series_ids):
+                for episode in await self._sonarr.get_episodes(series_id):
+                    if episode.calendar_air_date is None:
+                        continue
+                    index.setdefault(episode.calendar_air_date, []).append(
+                        AiredEpisode(
+                            series_id=series_id,
+                            season=episode.season_number,
+                            episode=episode.episode_number,
+                        )
+                    )
+        except Exception as error:
+            self._logger.warning(
+                f"Could not read episode air dates from Sonarr: {error}",
+                release_id=release.id,
+                release_name=release.name,
+            )
+            return {}
+        return index
 
     async def candidate_requests(self, release: ReleaseRecord) -> list[ReleaseRequestSnapshot]:
         """Return the requests a release's files may map to.

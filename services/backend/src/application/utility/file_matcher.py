@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 
 from src.application.interfaces.releases import (
     FileMappingUpdateData,
@@ -18,10 +19,23 @@ from src.application.utility.release_parsing import (
     movie_titles,
     natural_sort_key,
     normalize_title,
+    parse_air_date,
     parse_episode,
     parse_year,
 )
 from src.domain.enums import MediaType
+
+
+@dataclass(frozen=True, slots=True)
+class AiredEpisode:
+    """An episode as found by the calendar day it was broadcast on."""
+
+    series_id: int
+    season: int
+    episode: int
+
+
+AirDates = Mapping[date, Collection[AiredEpisode]]
 
 
 @dataclass(slots=True)
@@ -46,12 +60,17 @@ class ReleaseFileMatcher:
     ignored is not a gap, and the matcher never touches it. The request a file points
     at is always re-derived from its season, which is what repairs a pack that was
     mapped entirely onto the grabbing request.
+
+    A file named after its broadcast date and no episode number is matched by
+    that date, and only when exactly one episode aired on it. Such a file is never
+    numbered by counting on from its neighbours, nor do they count on from it.
     """
 
     def autocomplete(
         self,
         files: list[ReleaseFileRecord],
         requests: Sequence[ReleaseRequestSnapshot] | None = None,
+        air_dates: AirDates | None = None,
     ) -> list[FileMappingUpdateData]:
         """Return mapping updates for every file that can be resolved automatically."""
 
@@ -75,7 +94,15 @@ class ReleaseFileMatcher:
                 unresolved.append(file)
                 continue
 
-            resolved = self._resolve(file, by_season, sole_season, context, title_numbers)
+            resolved = self._resolve(
+                file,
+                by_season,
+                sole_season,
+                context,
+                title_numbers,
+                candidates,
+                air_dates or {},
+            )
             if resolved is None:
                 if not self._is_episode_file(file):
                     unresolved.append(file)
@@ -93,6 +120,17 @@ class ReleaseFileMatcher:
             updates.append(FileMappingUpdateData(file_id=file.id, mapping=resolved))
 
         return updates
+
+    def needs_air_dates(self, files: Sequence[ReleaseFileRecord]) -> bool:
+        """Whether any file still without an episode is named after a date."""
+
+        return any(
+            not file.ignored
+            and is_video_file(file.name)
+            and (file.mapping is None or file.mapping.episode is None)
+            and parse_air_date(file.name, file.path) is not None
+            for file in files
+        )
 
     def seasons_in(self, files: Sequence[ReleaseFileRecord]) -> set[int]:
         """Return the season numbers detectable from a release's video files."""
@@ -159,6 +197,8 @@ class ReleaseFileMatcher:
         sole_season: int | None,
         context: _Context,
         title_numbers: dict[str, frozenset[int]],
+        requests: Sequence[ReleaseRequestSnapshot],
+        air_dates: AirDates,
     ) -> ReleaseFileMapping | None:
         directory = os.path.dirname(file.path or file.name)
         mapping = file.mapping
@@ -180,6 +220,16 @@ class ReleaseFileMatcher:
         )
 
         season = self._first_of(mapping.season if mapping else None, parsed.season, hint)
+
+        # A number in the name always outranks the date.
+        aired_on = parse_air_date(file.name, file.path)
+        if (
+            aired_on is not None
+            and parsed.episode is None
+            and (mapping is None or mapping.episode is None)
+        ):
+            return self._resolve_by_date(mapping, season, air_dates.get(aired_on, ()), requests)
+
         if season is None:
             return None
 
@@ -207,6 +257,52 @@ class ReleaseFileMatcher:
             request_title=request.title,
             season=season,
             episode=episode,
+        )
+
+    def _resolve_by_date(
+        self,
+        mapping: ReleaseFileMapping | None,
+        season: int | None,
+        aired: Collection[AiredEpisode],
+        requests: Sequence[ReleaseRequestSnapshot],
+    ) -> ReleaseFileMapping | None:
+        """Map a file onto the one episode broadcast on its date.
+
+        With the season unknown the whole series is searched, specials included,
+        so a date shared by two episodes anywhere leaves the file to a person.
+        """
+
+        found = {item for item in aired if season is None or item.season == season}
+        if len(found) != 1:
+            return None
+        match = found.pop()
+
+        request = next(
+            (
+                request
+                for request in requests
+                if request.media_type is not MediaType.MOVIE
+                and request.sonarr_series_id == match.series_id
+                and request.season_number == match.season
+            ),
+            None,
+        )
+        if request is None:
+            if mapping is None or mapping.request_id is None:
+                return None
+            return replace(
+                mapping,
+                mapping_type=MediaType.SERIES,
+                season=match.season,
+                episode=match.episode,
+            )
+
+        return ReleaseFileMapping(
+            mapping_type=MediaType.SERIES,
+            request_id=request.id,
+            request_title=request.title,
+            season=match.season,
+            episode=match.episode,
         )
 
     def _resolve_movies(
@@ -310,4 +406,4 @@ class ReleaseFileMatcher:
         return next((value for value in values if value is not None), None)
 
 
-__all__ = ["ReleaseFileMatcher"]
+__all__ = ["AirDates", "AiredEpisode", "ReleaseFileMatcher"]

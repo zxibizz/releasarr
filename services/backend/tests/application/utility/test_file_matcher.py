@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import date
+
+import pytest
+
 from src.application.interfaces.releases import (
     ReleaseFileMapping,
     ReleaseFileRecord,
     ReleaseRequestSnapshot,
 )
-from src.application.utility.file_matcher import ReleaseFileMatcher
+from src.application.utility.file_matcher import AiredEpisode, ReleaseFileMatcher
 from src.domain.enums import MediaType
 
 
@@ -460,3 +464,90 @@ def test_an_ignored_file_does_not_pull_in_its_season() -> None:
     ]
 
     assert ReleaseFileMatcher().seasons_in(files) == {1}
+
+
+FIRST = date(2026, 12, 5)
+SECOND = date(2026, 12, 12)
+
+
+def aired(season: int, episode: int) -> AiredEpisode:
+    return AiredEpisode(series_id=42, season=season, episode=episode)
+
+
+def test_dated_files_are_mapped_to_the_episode_aired_that_day() -> None:
+    files = [
+        make_file("a", "Звёзды/Звёзды (05.12.2026).mkv"),
+        make_file("b", "Звёзды/Звёзды (12.12.2026).mkv"),
+    ]
+    air_dates = {FIRST: [aired(3, 5)], SECOND: [aired(3, 6)]}
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-3", 3)], air_dates)
+
+    assert placements(files) == [("req-3", 3, 5), ("req-3", 3, 6)]
+
+
+@pytest.mark.parametrize(
+    "air_dates",
+    [
+        None,
+        {},
+        {FIRST: [aired(3, 5), aired(3, 6)]},
+        {FIRST: [aired(2, 5)]},
+    ],
+)
+def test_dated_file_without_a_single_episode_stays_unmapped(
+    air_dates: dict[date, list[AiredEpisode]] | None,
+) -> None:
+    """Nor is it numbered by counting on from the file before it."""
+
+    files = [
+        make_file("a", "Звёзды/Звёзды - E01.mkv"),
+        make_file("b", "Звёзды/Звёзды (05.12.2026).mkv"),
+    ]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-3", 3)], air_dates)
+
+    assert mapping_of(files[0]).episode == 1
+    assert files[1].mapping is None
+
+
+def test_the_season_in_the_path_narrows_a_shared_date() -> None:
+    files = [make_file("a", "Season 3/Звёзды (05.12.2026).mkv")]
+    air_dates = {FIRST: [aired(0, 2), aired(3, 5)]}
+
+    ReleaseFileMatcher().autocomplete(
+        files, [make_request("req-2", 2), make_request("req-3", 3)], air_dates
+    )
+
+    assert placements(files) == [("req-3", 3, 5)]
+
+
+def test_an_unknown_season_searches_the_whole_series() -> None:
+    files = [
+        make_file("a", "Звёзды (05.12.2026).mkv"),
+        make_file("b", "Звёзды (12.12.2026).mkv"),
+    ]
+    requests = [make_request("req-2", 2), make_request("req-3", 3)]
+    air_dates = {FIRST: [aired(2, 9)], SECOND: [aired(0, 1), aired(3, 1)]}
+
+    ReleaseFileMatcher().autocomplete(files, requests, air_dates)
+
+    assert mapping_of(files[0]).request_id == "req-2"
+    assert (mapping_of(files[0]).season, mapping_of(files[0]).episode) == (2, 9)
+    assert files[1].mapping is None
+
+
+def test_an_episode_number_outranks_the_date() -> None:
+    files = [make_file("a", "Show.S03E04.(05.12.2026).mkv")]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-3", 3)], {FIRST: [aired(3, 5)]})
+
+    assert placements(files) == [("req-3", 3, 4)]
+
+
+def test_needs_air_dates_only_for_dated_files_without_an_episode() -> None:
+    matcher = ReleaseFileMatcher()
+
+    assert matcher.needs_air_dates([make_file("a", "Звёзды (05.12.2026).mkv")])
+    assert not matcher.needs_air_dates([make_file("a", "Show.S01E01.mkv")])
+    assert not matcher.needs_air_dates([make_file("a", "Звёзды (05.12.2026).mkv", ignored=True)])

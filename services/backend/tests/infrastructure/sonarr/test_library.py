@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from unittest.mock import patch
 
@@ -501,6 +501,7 @@ async def test_get_episodes_reads_the_title_air_date_and_file() -> None:
                     "episodeNumber": 1,
                     "title": "Pilot",
                     "airDateUtc": "2020-03-01T01:00:00Z",
+                    "airDate": "2020-02-29",
                     "hasFile": True,
                     "episodeFile": {"id": 9, "size": 2_147_483_648},
                 },
@@ -530,6 +531,12 @@ async def test_get_episodes_reads_the_title_air_date_and_file() -> None:
     # A bare date is read as midnight UTC, which keeps the day it names.
     assert episodes[1].air_date == datetime(2020, 3, 8, tzinfo=UTC)
     assert episodes[2].air_date is None
+    # The broadcaster's own day is kept as is, though UTC already says the next one.
+    assert [episode.calendar_air_date for episode in episodes] == [
+        date(2020, 2, 29),
+        date(2020, 3, 8),
+        None,
+    ]
     assert [episode.has_file for episode in episodes] == [True, False, False]
     assert [episode.file_size for episode in episodes] == [2_147_483_648, None, None]
     assert [episode.file_id for episode in episodes] == [9, None, None]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from src.application.interfaces.arr import ArrImportEvent, ArrQualityProfile, ArrRootFolder
@@ -66,6 +66,10 @@ class SonarrEpisode:
     # Absent for an episode Sonarr has no date for, which is both an episode
     # announced without one and one whose season is yet to be scheduled.
     air_date: datetime | None = None
+    # The day of broadcast in the series' own timezone (Sonarr's ``airDate``),
+    # which is what dated release files are named after. ``air_date`` is a
+    # moment in UTC and can fall on the day before.
+    calendar_air_date: date | None = None
     has_file: bool = False
     # Bytes on disk, for an episode Sonarr holds a file for.
     file_size: int | None = None

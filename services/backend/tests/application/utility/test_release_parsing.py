@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from src.application.utility.release_parsing import (
@@ -10,6 +12,7 @@ from src.application.utility.release_parsing import (
     movie_titles,
     natural_sort_key,
     normalize_title,
+    parse_air_date,
     parse_episode,
     parse_seasons,
     parse_year,
@@ -256,3 +259,56 @@ def test_natural_sort_key_orders_episode_nine_before_ten() -> None:
         "Show.S01E9.mkv",
         "Show.S01E10.mkv",
     ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Звёзды 05.12.2026.mkv",
+        "Звёзды (05.12.2026).mkv",
+        "Звёзды_05_12_2026.mkv",
+        "Звёзды-05-12-2026.mkv",
+        "Stars.2026.12.05.1080p.mkv",
+        "Stars 2026-12-05.mkv",
+        "Season 2/Звёзды (05.12.2026).mkv",
+    ],
+)
+def test_parse_air_date_reads_full_dates(path: str) -> None:
+    assert parse_air_date(path) == date(2026, 12, 5)
+    assert parse_episode(path, season_hint=3).episode is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Звёзды (31.02.2026).mkv",
+        "Звёзды (05.12.1989).mkv",
+        "Звёзды эфир от 05.12.mkv",
+        "Звёзды (2026) 1280х720.mkv",  # noqa: RUF001
+        "Звёзды 05.12-2026.mkv",
+        "Звёзды (05.12.2026) (12.12.2026).mkv",
+        "05.12.2026/Звёзды.mkv",
+    ],
+)
+def test_parse_air_date_needs_one_real_date_in_the_file_name(path: str) -> None:
+    assert parse_air_date(path) is None
+
+
+def test_parse_episode_does_not_read_a_date_as_an_episode() -> None:
+    assert parse_episode("Звёзды (12.12.2026).mkv", season_hint=3).episode is None
+    assert parse_episode("Звёзды эфир от 05.12.mkv", season_hint=3).episode is None
+
+
+def test_parse_episode_keeps_an_explicit_number_next_to_a_date() -> None:
+    parsed = parse_episode("Show.S03E04.12.12.2026.mkv")
+
+    assert (parsed.season, parsed.episode) == (3, 4)
+    assert parse_episode("Show - 07 (12.12.2026).mkv", season_hint=1).episode == 7
+
+
+def test_parse_episode_never_reads_a_shared_title_number_from_a_dated_name() -> None:
+    parsed = parse_episode(
+        "Show 2 (05.12.2026).mkv", season_hint=1, ignore_title_numbers=frozenset({2})
+    )
+
+    assert parsed.episode is None
