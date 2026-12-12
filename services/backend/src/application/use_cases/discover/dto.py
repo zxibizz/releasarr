@@ -38,6 +38,10 @@ class SeasonOptionDTO:
     # Whether Sonarr holds a file for every episode of the season that has aired.
     downloaded: bool = False
     request_id: str | None = None
+    # Episodes that have aired and episodes that hold a file. None where the
+    # episodes were not read.
+    aired: int | None = None
+    with_files: int | None = None
 
 
 @dataclass(slots=True)

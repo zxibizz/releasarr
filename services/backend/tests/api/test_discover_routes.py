@@ -296,6 +296,8 @@ async def test_series_seasons_returns_the_option_list(api_client: AsyncClient) -
                     requested=True,
                     downloaded=True,
                     request_id="req-1",
+                    aired=8,
+                    with_files=8,
                 ),
                 SeasonOptionDTO(season_number=2),
             ],
@@ -315,8 +317,11 @@ async def test_series_seasons_returns_the_option_list(api_client: AsyncClient) -
         "requested": True,
         "downloaded": True,
         "request_id": "req-1",
+        "aired": 8,
+        "with_files": 8,
     }
     assert body["seasons"][1]["requested"] is False
+    assert body["seasons"][1]["aired"] is None
     assert use_case.calls == [555]
 
 

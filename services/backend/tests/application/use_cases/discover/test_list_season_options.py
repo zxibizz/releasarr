@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
-from src.application.interfaces.sonarr import SeriesLookup
+from src.application.interfaces.sonarr import SeriesLookup, SonarrEpisode
 from src.application.interfaces.tvdb import TvdbSeriesMetadata
 from src.application.use_cases.discover.exceptions import MediaNotFoundError
 from src.application.use_cases.discover.list_season_options import ListSeasonOptionsUseCase
@@ -28,6 +31,47 @@ def build_use_case(
         sonarr_service=sonarr or FakeSonarrService(),
         tvdb_service=tvdb if tvdb is not None else FakeTvdbService(is_configured=False),
         metadata_languages=("eng",),
+    )
+
+
+def season_episodes(
+    season: int, *, aired: int, unaired: int = 0, held: Iterable[int] = ()
+) -> list[SonarrEpisode]:
+    """A season's episodes: the first ``aired`` of them past, the rest to come."""
+
+    now = datetime.now(UTC)
+    files = set(held)
+    return [
+        SonarrEpisode(
+            id=season * 100 + number,
+            season_number=season,
+            episode_number=number,
+            air_date=now + timedelta(days=-7 if number <= aired else 7),
+            has_file=number in files,
+        )
+        for number in range(1, aired + unaired + 1)
+    ]
+
+
+def library_sonarr(
+    *,
+    seasons: dict[int, tuple[int, bool]],
+    episodes: list[SonarrEpisode],
+    downloaded_seasons: Sequence[int] = (),
+) -> FakeSonarrService:
+    return FakeSonarrService(
+        lookups={
+            555: SeriesLookup(
+                tvdb_id=555,
+                title="Example Show",
+                existing_series_id=12,
+                season_numbers=sorted(seasons),
+            )
+        },
+        catalogue={
+            12: make_series_details(12, seasons=seasons, downloaded_seasons=downloaded_seasons)
+        },
+        episodes={12: episodes},
     )
 
 
@@ -81,23 +125,14 @@ async def test_a_season_counts_as_downloaded_once_every_aired_episode_is_held() 
     and the two must not read alike.
     """
 
-    sonarr = FakeSonarrService(
-        lookups={
-            555: SeriesLookup(
-                tvdb_id=555,
-                title="Example Show",
-                existing_series_id=12,
-                season_numbers=[1, 2, 3],
-            )
-        },
-        catalogue={
-            12: make_series_details(
-                12,
-                # Season 3 is monitored but has yet to air an episode.
-                seasons={1: (10, True), 2: (8, True), 3: (0, True)},
-                downloaded_seasons=[1],
-            )
-        },
+    sonarr = library_sonarr(
+        # Season 3 is monitored but has yet to air an episode.
+        seasons={1: (10, True), 2: (8, True), 3: (0, True)},
+        episodes=[
+            *season_episodes(1, aired=10, held=range(1, 11)),
+            *season_episodes(2, aired=8),
+            *season_episodes(3, aired=0, unaired=6),
+        ],
     )
 
     result = await build_use_case(sonarr=sonarr).execute(555)
@@ -107,6 +142,78 @@ async def test_a_season_counts_as_downloaded_once_every_aired_episode_is_held() 
         (2, False),
         (3, False),
     ]
+    assert [(season.aired, season.with_files) for season in result.seasons] == [
+        (10, 10),
+        (8, 0),
+        (0, 0),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("monitored", [True, False])
+async def test_an_airing_season_with_episodes_missing_is_not_downloaded(monitored: bool) -> None:
+    """Sonarr counts an unmonitored season's episodes by the files it holds."""
+
+    sonarr = library_sonarr(
+        # Three of three by the statistics, five aired by the episodes.
+        seasons={3: (3, monitored)},
+        downloaded_seasons=[3],
+        episodes=season_episodes(3, aired=5, unaired=3, held=(1, 2, 3)),
+    )
+
+    (season,) = (await build_use_case(sonarr=sonarr).execute(555)).seasons
+
+    assert season.downloaded is False
+    assert (season.aired, season.with_files) == (5, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_season_is_downloaded_with_every_aired_episode_held_and_more_to_come() -> None:
+    sonarr = library_sonarr(
+        seasons={1: (5, False)},
+        episodes=season_episodes(1, aired=5, unaired=3, held=range(1, 6)),
+    )
+
+    (season,) = (await build_use_case(sonarr=sonarr).execute(555)).seasons
+
+    assert season.downloaded is True
+    assert (season.aired, season.with_files) == (5, 5)
+
+
+@pytest.mark.asyncio
+async def test_an_episode_without_a_date_has_not_aired() -> None:
+    sonarr = library_sonarr(
+        seasons={1: (0, True)},
+        episodes=[SonarrEpisode(id=1, season_number=1, episode_number=1)],
+    )
+
+    (season,) = (await build_use_case(sonarr=sonarr).execute(555)).seasons
+
+    assert (season.aired, season.with_files, season.downloaded) == (0, 0, False)
+
+
+@pytest.mark.asyncio
+async def test_the_episodes_are_read_once_for_the_whole_series() -> None:
+    sonarr = library_sonarr(seasons={1: (1, True), 2: (1, True), 3: (1, True)}, episodes=[])
+
+    await build_use_case(sonarr=sonarr).execute(555)
+
+    assert sonarr.episode_reads == [12]
+
+
+@pytest.mark.asyncio
+async def test_unreadable_episodes_leave_the_season_statistics_to_answer() -> None:
+    sonarr = library_sonarr(
+        seasons={1: (10, True), 2: (8, False), 3: (0, True)},
+        downloaded_seasons=[1],
+        episodes=[],
+    )
+    sonarr.episodes_error = RuntimeError("Sonarr is down")
+
+    result = await build_use_case(sonarr=sonarr).execute(555)
+
+    assert [season.downloaded for season in result.seasons] == [True, False, False]
+    assert all(season.aired is None and season.with_files is None for season in result.seasons)
 
 
 @pytest.mark.asyncio

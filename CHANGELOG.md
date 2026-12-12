@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The season list says how much of a season there is.** `GET /discover/series/{tvdbId}/seasons`
+  reports `aired` and `with_files` for each season of a series in the library.
+
+### Fixed
+
+- **An unmonitored season holding some of its episodes no longer reads as downloaded.** Sonarr
+  counts such a season by the files it has; the episodes themselves are counted now.
+
 ## [0.16.2] - 2026-12-12
 
 ### Fixed

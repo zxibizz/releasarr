@@ -240,6 +240,8 @@ async def seasons_to_schema(
                 requested=season.requested,
                 downloaded=season.downloaded,
                 request_id=season.request_id if season.request_id in visible else None,
+                aired=season.aired,
+                with_files=season.with_files,
             )
             for season in dto.seasons
         ],

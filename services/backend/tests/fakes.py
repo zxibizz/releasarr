@@ -620,6 +620,8 @@ class FakeSonarrService:
             [ArrQualityProfile(id=4, name="Any")] if quality_profiles is None else quality_profiles
         )
         self._search_error = search_error
+        self.episodes_error: Exception | None = None
+        self.episode_reads: list[int] = []
         self.added: list[dict[str, Any]] = []
         self.monitored: list[dict[str, Any]] = []
         self.waited: list[tuple[int, list[int]]] = []
@@ -633,6 +635,9 @@ class FakeSonarrService:
         return self._catalogue[series_id]
 
     async def get_episodes(self, series_id: int) -> list[SonarrEpisode]:
+        self.episode_reads.append(series_id)
+        if self.episodes_error is not None:
+            raise self.episodes_error
         return self._episodes.get(series_id, [])
 
     async def get_import_history(self, series_id: int) -> list[ArrImportEvent]:

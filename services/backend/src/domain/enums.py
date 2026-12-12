@@ -141,6 +141,7 @@ class LogComponent(StrEnum):
     USECASE_RELEASE_SEARCH = "usecase.release_search"
     USECASE_REPLACE_EXISTING = "usecase.replace_existing"
     USECASE_SEARCH_MEDIA = "usecase.search_media"
+    USECASE_SEASON_OPTIONS = "usecase.season_options"
     USECASE_SYNC_RADARR = "usecase.sync_radarr"
     USECASE_SYNC_SONARR = "usecase.sync_sonarr"
     USECASE_UPDATE_SEASONS = "usecase.update_seasons"

@@ -39,6 +39,8 @@ class SeasonOption(APIModel):
     requested: bool = False
     downloaded: bool = False
     request_id: str | None = None
+    aired: int | None = None
+    with_files: int | None = None
 
 
 class SeriesSeasonsResponse(APIModel):

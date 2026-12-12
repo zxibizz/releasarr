@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from src.application.interfaces.media_requests import MediaRequestRepository
 from src.application.interfaces.sonarr import SeriesDetails, SonarrService
@@ -10,7 +12,18 @@ from src.application.interfaces.tvdb import TvdbService
 from src.application.use_cases.discover.dto import SeasonOptionDTO, SeriesSeasonsDTO
 from src.application.use_cases.discover.exceptions import MediaNotFoundError
 from src.application.use_cases.discover.request_state import requested_seasons_by_series
-from src.domain.enums import MediaType
+from src.core.logging import get_logger
+from src.domain.enums import LogComponent, MediaType
+
+_logger = get_logger(LogComponent.USECASE_SEASON_OPTIONS)
+
+
+@dataclass(slots=True)
+class _EpisodeCounts:
+    """One season's episodes, counted from Sonarr's episode list."""
+
+    aired: int = 0
+    with_files: int = 0
 
 
 class ListSeasonOptionsUseCase:
@@ -55,6 +68,7 @@ class ListSeasonOptionsUseCase:
         details = await self._sonarr.get_series(series_id)
         requested = (await requested_seasons_by_series(self._repository)).get(series_id, {})
         season_numbers = sorted(set(details.seasons) | set(lookup.season_numbers))
+        counts = await self._count_episodes(series_id)
 
         return SeriesSeasonsDTO(
             tvdb_id=tvdb_id,
@@ -62,12 +76,8 @@ class ListSeasonOptionsUseCase:
             library_id=series_id,
             monitor_new_seasons=details.monitor_new_seasons,
             seasons=[
-                SeasonOptionDTO(
-                    season_number=season_number,
-                    monitored=self._is_monitored(details, season_number),
-                    requested=season_number in requested,
-                    downloaded=self._is_downloaded(details, season_number),
-                    request_id=requested.get(season_number),
+                self._describe_season(
+                    details, counts, season_number, request_id=requested.get(season_number)
                 )
                 for season_number in season_numbers
             ],
@@ -92,18 +102,65 @@ class ListSeasonOptionsUseCase:
             ],
         )
 
-    def _is_monitored(self, details: SeriesDetails, season_number: int) -> bool:
+    async def _count_episodes(self, series_id: int) -> dict[int, _EpisodeCounts] | None:
+        """Count what aired and what is held, per season, or None if Sonarr will not say.
+
+        The episodes are asked for because the season statistics cannot answer:
+        the episode count of an unmonitored season takes in only the episodes
+        that already hold a file, so any such season with one file looks whole.
+        """
+
+        try:
+            episodes = await self._sonarr.get_episodes(series_id)
+        except Exception as exc:
+            _logger.opt(exception=exc).warning(
+                f"Could not read the episodes, going by the season statistics: {exc}",
+                sonarr_series_id=series_id,
+            )
+            return None
+
+        now = datetime.now(UTC)
+        counts: dict[int, _EpisodeCounts] = {}
+        for episode in episodes:
+            season = counts.setdefault(episode.season_number, _EpisodeCounts())
+            if episode.air_date is not None and episode.air_date <= now:
+                season.aired += 1
+            if episode.has_file:
+                season.with_files += 1
+        return counts
+
+    def _describe_season(
+        self,
+        details: SeriesDetails,
+        counts: dict[int, _EpisodeCounts] | None,
+        season_number: int,
+        *,
+        request_id: str | None,
+    ) -> SeasonOptionDTO:
         season = details.seasons.get(season_number)
-        return bool(season and season.monitored)
+        option = SeasonOptionDTO(
+            season_number=season_number,
+            monitored=bool(season and season.monitored),
+            requested=request_id is not None,
+            request_id=request_id,
+        )
+        if counts is None:
+            option.downloaded = self._looks_downloaded(details, season_number)
+            return option
 
-    def _is_downloaded(self, details: SeriesDetails, season_number: int) -> bool:
-        """Whether Sonarr holds a file for every episode of the season that aired.
+        held = counts.get(season_number, _EpisodeCounts())
+        option.aired = held.aired
+        option.with_files = held.with_files
+        # A season yet to air is monitored, holds nothing and has nothing to
+        # hold: downloaded it is not.
+        option.downloaded = held.aired > 0 and held.with_files >= held.aired
+        return option
 
-        The same reading the export uses to complete a request, and it explains
-        the monitored season that has no request of ours: requests are created
-        from Sonarr's missing list, which a season missing nothing is absent
-        from. A season yet to air is absent from it too, which is what the
-        episode count rules out - it is monitored but downloaded it is not.
+    def _looks_downloaded(self, details: SeriesDetails, season_number: int) -> bool:
+        """The season statistics' answer, for when the episodes cannot be read.
+
+        Right for a monitored season. An unmonitored one with any file at all
+        reads as downloaded, which is why it is only the fallback.
         """
 
         season = details.seasons.get(season_number)

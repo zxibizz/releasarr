@@ -1797,12 +1797,16 @@ export interface components {
             /** @default false */
             requested: boolean;
             /**
-             * @description Whether Sonarr holds a file for every episode of the season that has aired. False for a season yet to air, which has nothing to hold.
+             * @description Whether at least one episode of the season has aired and `with_files` is no less than `aired`. False for a season yet to air, which has nothing to hold.
              * @default false
              */
             downloaded: boolean;
             /** @description Identifier of the season's request, when the caller may see it. One somebody else owns only shows as `requested`. */
             request_id?: string | null;
+            /** @description Episodes of the season whose air date has passed, monitored or not. Null unless the season list comes from `/discover` for a series in the library and Sonarr answered with its episodes. */
+            aired?: number | null;
+            /** @description Episodes of the season Sonarr holds a file for. Null where `aired` is. */
+            with_files?: number | null;
         };
         SeriesSeasonsResponse: {
             /** @description Absent when the seasons were read from a series in the library rather than looked up by TVDB id, which is how managing a request arrives. */

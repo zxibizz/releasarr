@@ -1222,7 +1222,22 @@ export class MockStore {
     const entry = this.discoverCatalogue.find(
       (candidate) => candidate.type === 'series' && candidate.provider_id === tvdbId,
     );
-    return entry ? await this.describeSeasons(entry) : null;
+    if (!entry) {
+      return null;
+    }
+    const response = await this.describeSeasons(entry);
+    if (!response.in_library) {
+      return response;
+    }
+    // Only this list counts the episodes, and only for a series in the library.
+    return {
+      ...response,
+      seasons: response.seasons.map((season) => ({
+        ...season,
+        aired: 8,
+        with_files: season.downloaded ? 8 : 0,
+      })),
+    };
   }
 
   /**
