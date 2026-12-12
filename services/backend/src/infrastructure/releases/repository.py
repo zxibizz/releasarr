@@ -179,10 +179,13 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
     async def _load_for_unlink(
         self, session: AsyncSession, release_id: str
     ) -> models.Release | None:
+        # Row lock: a link to another request committed between this read and
+        # the DELETE would otherwise cascade away with the release.
         return await session.get(
             models.Release,
             release_id,
             options=[selectinload(models.Release.files), selectinload(models.Release.requests)],
+            with_for_update=True,
         )
 
     def _unlink(self, release: models.Release, request_id: str) -> None:

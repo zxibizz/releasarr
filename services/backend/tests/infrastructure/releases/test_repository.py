@@ -778,3 +778,34 @@ async def test_record_file_imports_survives_a_regrab_that_keeps_the_file(
     refreshed = await repository.get_release("rel-1")
     assert refreshed is not None
     assert refreshed.files[0].last_import == imported
+
+
+@pytest.mark.parametrize("method", ["unlink_request", "unlink_request_or_delete"])
+async def test_unlinking_reads_the_release_under_a_row_lock(
+    repository: SqlAlchemyReleaseRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+) -> None:
+    """PostgreSQL only: a link committed meanwhile would cascade away with the release.
+
+    SQLite ignores FOR UPDATE, so the race cannot be run here; the read is checked
+    to ask for the lock, and the lock to compile under the production dialect.
+    """
+
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
+
+    asked: list[object] = []
+    original = AsyncSession.get
+
+    async def spy(self: AsyncSession, *args: object, **kwargs: object) -> object:
+        asked.append(kwargs.get("with_for_update"))
+        return await original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AsyncSession, "get", spy)
+
+    await getattr(repository, method)("missing", "req-1")
+
+    assert asked == [True]
+    sql = str(select(models.Release).with_for_update().compile(dialect=postgresql.dialect()))
+    assert sql.endswith("FOR UPDATE")
