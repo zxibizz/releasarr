@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-12
+
 ### Fixed
 
 - **Episodes named by their air date are matched.** A file such as `Show (05.12.2026).mkv`, with
@@ -379,7 +381,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.3
 [0.17.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.2
 [0.17.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.1
 [0.17.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.0
