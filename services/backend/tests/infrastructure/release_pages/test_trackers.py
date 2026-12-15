@@ -136,3 +136,34 @@ def test_the_rutracker_address_is_a_setting(monkeypatch: pytest.MonkeyPatch) -> 
     assert AppSettings(_env_file=None).rutracker_url == "https://rutracker.org"  # type: ignore[call-arg]
     monkeypatch.setenv("RELEASARR_RUTRACKER_URL", MIRROR)
     assert AppSettings(_env_file=None).rutracker_url == MIRROR  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://rutracker.org/forum/viewtopic.php?t=1%0A",
+        "https://rutracker.org/forum/viewtopic.php?t=%0A1",
+        "https://rutracker.org/forum/viewtopic.php?t=1%00",
+        "https://rutor.info/torrent/1%0A",
+        "https://rutor.info/torrent/1%0A/slug",
+        "https://rutor.info/torrent/١٢",
+    ],
+)
+def test_an_encoded_line_break_or_other_digits_are_not_a_number(url: str) -> None:
+    assert identify_tracker(url, rutracker_url=MIRROR) is None
+
+
+@pytest.mark.parametrize("topic", ["1\n", "abc", "", "1 ", "-1", "1234567890123", "١"])  # noqa: RUF001
+def test_a_topic_ref_takes_only_a_number(topic: str) -> None:
+    with pytest.raises(ValueError):
+        TrackerRef("rutracker", topic)
+    with pytest.raises(ValueError):
+        TrackerRef("rutor", topic)
+
+
+def test_page_url_refuses_a_ref_that_got_past_the_check() -> None:
+    ref = TrackerRef("rutracker", "1")
+    object.__setattr__(ref, "topic_id", "1\n&x=evil")
+
+    with pytest.raises(ValueError):
+        page_url(ref, rutracker_url=MIRROR)

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
 
-from src.infrastructure.release_pages.client import FetchStatus, ReleasePageClient
+from src.infrastructure.release_pages.client import (
+    FetchStatus,
+    PageFetch,
+    ReleasePageClient,
+    decode_page,
+)
 from src.infrastructure.release_pages.parser import (
     PageNotFoundError,
     PageParseError,
@@ -33,6 +39,11 @@ class ReleasePageResult:
     reason: str = ""
 
 
+def _parse(fetched: PageFetch, ref: TrackerRef, url: str) -> ReleasePage:
+    markup = decode_page(fetched.body, fetched.content_type)
+    return parse_release_page(markup, tracker=ref.tracker, url=url)
+
+
 class ReleasePageReader:
     """Read the page of one topic; the address is built here, never taken."""
 
@@ -48,7 +59,8 @@ class ReleasePageReader:
         if fetched.status is FetchStatus.UNAVAILABLE:
             return ReleasePageResult(PageStatus.UNAVAILABLE, reason=fetched.reason)
         try:
-            page = parse_release_page(fetched.html, tracker=ref.tracker, url=url)
+            # Decoding and parsing a megabyte is CPU work: not on the event loop.
+            page = await asyncio.to_thread(_parse, fetched, ref, url)
         except PageNotFoundError:
             return ReleasePageResult(PageStatus.NOT_FOUND, reason="not found")
         except PageParseError as exc:

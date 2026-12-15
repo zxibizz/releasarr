@@ -20,8 +20,8 @@ RUTRACKER_HOSTS = frozenset({"rutracker.org", "rutracker.net", "rutracker.nl"})
 RUTOR_HOSTS = frozenset({"rutor.info", "rutor.is"})
 
 _RUTRACKER_PATH = "/forum/viewtopic.php"
-_RUTOR_PATH = re.compile(r"^/torrent/([0-9]{1,12})(?:/[^/?#]*)?$")
-_TOPIC_ID = re.compile(r"^[0-9]{1,12}$")
+_RUTOR_PATH = re.compile(r"/torrent/([0-9]{1,12})(?:/[^/?#]*)?")
+_TOPIC_ID = re.compile(r"[0-9]{1,12}")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _UNSAFE = re.compile(r"[\s\x00-\x1f\x7f\\]")
 
@@ -32,6 +32,10 @@ class TrackerRef:
 
     tracker: TrackerName
     topic_id: str
+
+    def __post_init__(self) -> None:
+        if self.tracker not in ("rutracker", "rutor") or not _TOPIC_ID.fullmatch(self.topic_id):
+            raise ValueError("a topic is a tracker and a number of up to 12 digits")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,12 +93,12 @@ def identify_tracker(url: str, *, rutracker_url: str) -> TrackerRef | None:
         if parts.path != _RUTRACKER_PATH:
             return None
         ids = parse_qs(parts.query).get("t", [])
-        if len(ids) != 1 or not _TOPIC_ID.match(ids[0]):
+        if len(ids) != 1 or not _TOPIC_ID.fullmatch(ids[0]):
             return None
         return TrackerRef("rutracker", ids[0])
 
     if origin.host in RUTOR_HOSTS:
-        found = _RUTOR_PATH.match(parts.path)
+        found = _RUTOR_PATH.fullmatch(parts.path)
         if found is None:
             return None
         return TrackerRef("rutor", found.group(1))
@@ -105,6 +109,8 @@ def identify_tracker(url: str, *, rutracker_url: str) -> TrackerRef | None:
 def page_url(ref: TrackerRef, *, rutracker_url: str) -> str:
     """The address of the topic page, built from the setting and the number."""
 
+    if not _TOPIC_ID.fullmatch(ref.topic_id):
+        raise ValueError("not a topic number")
     if ref.tracker == "rutor":
         return f"https://rutor.info/torrent/{ref.topic_id}"
     base = rutracker_url.strip().rstrip("/")

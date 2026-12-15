@@ -506,8 +506,11 @@ says little of it. It is reading and parsing only; nothing in the API calls it y
   that is opened is built again (`page_url`) from the setting and the number; the one a
   caller sent is never opened.
 - **Reading.** `ReleasePageClient` sends no cookie or key, follows no redirect (a 3xx is a
-  refusal), stops at 1 MB, gives up after 15 s as a whole and decodes with the charset of the
-  header or of `<meta>` (RuTracker is cp1251). `ReleasePageReader.read` ends in one of
+  refusal), asks for `Accept-Encoding: identity` and refuses a body that comes encoded anyway
+  (the 1 MB ceiling counts bytes as read, and a packed body would grow past it), stops at
+  1 MB, gives up after 15 s as a whole, ignores the proxy settings of the environment and
+  decodes with the charset of the header or of `<meta>` when it is one of utf-8, windows-1251,
+  koi8-r, iso-8859-1, iso-8859-5 (RuTracker is cp1251). `ReleasePageReader.read` ends in one of
   `read`, `not_found`, `unavailable` (no answer, redirect, too large, empty body) or
   `unparseable`.
 - **Parsing.** Standard-library `html.parser`; only the description - the first post on
@@ -515,7 +518,10 @@ says little of it. It is reading and parsing only; nothing in the API calls it y
   (`ReleasePage`) is `translation`, `audio`, `subtitles`, `sections` (spoilers, without
   screenshots and thanks; MediaInfo cut to its tracks and 1500 characters) and the rest of
   the description as `text`, 8000 characters in all: the text is cut first, then the other
-  spoilers, and the fields last. What a page says is written by whoever posted it - data,
+  spoilers, and the fields last. Anything left out - an entry past 40 or over 300 characters,
+  a spoiler past 30, a page nested deeper than the parser follows - sets `truncated`. The
+  parse is linear in the page and runs in a thread (`ReleasePageReader`), not on the event
+  loop. What a page says is written by whoever posted it - data,
   never instructions.
 
 ## Shutdown

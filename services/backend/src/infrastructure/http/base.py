@@ -44,8 +44,13 @@ def build_async_client(
     timeout: float = DEFAULT_TIMEOUT,
     transport: httpx.AsyncBaseTransport | None = None,
     auth: httpx.Auth | None = None,
+    trust_env: bool = True,
 ) -> httpx.AsyncClient:
-    """Construct an :class:`httpx.AsyncClient` with the project's defaults."""
+    """Construct an :class:`httpx.AsyncClient` with the project's defaults.
+
+    ``trust_env=False`` keeps the client off the proxy and certificate settings
+    of the environment, for requests to a stranger's server.
+    """
 
     return httpx.AsyncClient(
         base_url=base_url.rstrip("/") if base_url else base_url,
@@ -53,6 +58,7 @@ def build_async_client(
         timeout=httpx.Timeout(timeout),
         transport=transport,
         auth=auth,
+        trust_env=trust_env,
     )
 
 

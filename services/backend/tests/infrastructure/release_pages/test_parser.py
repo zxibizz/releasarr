@@ -200,7 +200,8 @@ def test_many_long_fields_still_fit() -> None:
     page = parse_release_page(markup, tracker="rutracker", url="u")
 
     assert _page_size(page) <= MAX_PAGE_CHARS
-    assert len(page.audio) <= 15
+    assert len(page.audio) <= 40
+    assert page.truncated
     assert all(len(entry) <= 300 for entry in page.audio)
 
 

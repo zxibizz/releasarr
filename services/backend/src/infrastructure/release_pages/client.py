@@ -23,12 +23,21 @@ PAGE_DEADLINE_SECONDS = 15.0
 _USER_AGENT = "Mozilla/5.0 (compatible; releasarr)"
 _HEADERS = {
     "User-Agent": _USER_AGENT,
+    # The size ceiling counts bytes as read; a compressed body would grow far past
+    # it once unpacked, so the page is asked for as it is and nothing else is read.
+    "Accept-Encoding": "identity",
     "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
     "Accept-Language": "ru,en;q=0.5",
 }
-_HEADER_CHARSET = re.compile(r"charset\s*=\s*[\"']?([A-Za-z0-9_.:-]+)", re.IGNORECASE)
-_META_CHARSET = re.compile(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:-]+)", re.IGNORECASE)
+_HEADER_CHARSET = re.compile(r"charset\s{0,5}=\s{0,5}[\"']?([A-Za-z0-9_.:-]{1,40})", re.IGNORECASE)
+_META_CHARSET = re.compile(
+    rb"<meta[^<>]{1,300}?charset\s{0,5}=\s{0,5}[\"']?([A-Za-z0-9_.:-]{1,40})", re.IGNORECASE
+)
 _META_SNIFF_BYTES = 4096
+# The encodings a tracker page is in; a name outside this list is not trusted.
+_CHARSETS = frozenset(
+    {"utf-8", "utf8", "windows-1251", "cp1251", "koi8-r", "koi8r", "iso-8859-1", "iso-8859-5"}
+)
 
 
 class FetchStatus(StrEnum):
@@ -40,9 +49,16 @@ class FetchStatus(StrEnum):
 @dataclass(frozen=True, slots=True)
 class PageFetch:
     status: FetchStatus
-    html: str = ""
+    # The body as it came, for ``decode_page``: decoding a megabyte and parsing it
+    # are work for a thread, not for the event loop.
+    body: bytes = b""
+    content_type: str | None = None
     # Why the page was not read; a short fixed phrase, never the tracker's words.
     reason: str = ""
+
+    @property
+    def html(self) -> str:
+        return decode_page(self.body, self.content_type)
 
 
 def _unavailable(reason: str) -> PageFetch:
@@ -60,12 +76,9 @@ def decode_page(body: bytes, content_type: str | None) -> str:
     meta = _META_CHARSET.search(body[:_META_SNIFF_BYTES])
     if meta:
         names.append(meta.group(1).decode("ascii", "replace"))
-    names.append("utf-8")
     for name in names:
-        try:
+        if name.lower() in _CHARSETS:
             return body.decode(name, errors="replace")
-        except LookupError:
-            continue
     return body.decode("utf-8", errors="replace")
 
 
@@ -89,14 +102,17 @@ class ReleasePageClient:
                 return await self._fetch(url)
         except TimeoutError:
             return _unavailable("timeout")
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             return _unavailable("connection")
 
     async def _fetch(self, url: str) -> PageFetch:
         # A client of its own per page: nothing a tracker sets as a cookie
         # survives into the next request.
         async with build_async_client(
-            headers=_HEADERS, timeout=self._deadline, transport=self._transport
+            headers=_HEADERS,
+            timeout=self._deadline,
+            transport=self._transport,
+            trust_env=False,
         ) as client:
             client.follow_redirects = False
             async with client.stream("GET", url) as response:
@@ -107,12 +123,15 @@ class ReleasePageClient:
                     return PageFetch(FetchStatus.NOT_FOUND, reason="not found")
                 if status != 200:
                     return _unavailable(f"http {status}")
+                encoding = response.headers.get("content-encoding", "").strip().lower()
+                if encoding and encoding != "identity":
+                    return _unavailable("encoded")
                 length = response.headers.get("content-length")
                 if length and length.isdigit() and int(length) > self._max_bytes:
                     return _unavailable("too large")
                 chunks: list[bytes] = []
                 size = 0
-                async for chunk in response.aiter_bytes():
+                async for chunk in response.aiter_raw():
                     size += len(chunk)
                     if size > self._max_bytes:
                         return _unavailable("too large")
@@ -121,7 +140,7 @@ class ReleasePageClient:
         body = b"".join(chunks)
         if not body.strip():
             return _unavailable("empty")
-        return PageFetch(FetchStatus.READ, html=decode_page(body, content_type))
+        return PageFetch(FetchStatus.READ, body=body, content_type=content_type)
 
 
 __all__ = [
