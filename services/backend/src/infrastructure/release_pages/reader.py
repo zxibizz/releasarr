@@ -1,0 +1,59 @@
+"""Open a recognised topic and say what came of it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from src.infrastructure.release_pages.client import FetchStatus, ReleasePageClient
+from src.infrastructure.release_pages.parser import (
+    PageNotFoundError,
+    PageParseError,
+    ReleasePage,
+    parse_release_page,
+)
+from src.infrastructure.release_pages.trackers import TrackerRef, page_url
+
+
+class PageStatus(StrEnum):
+    READ = "read"
+    # The tracker answered and there is no such topic.
+    NOT_FOUND = "not_found"
+    # No answer, a refused redirect, an oversized or an empty body.
+    UNAVAILABLE = "unavailable"
+    # A page came, and its description could not be read out of it.
+    UNPARSEABLE = "unparseable"
+
+
+@dataclass(frozen=True, slots=True)
+class ReleasePageResult:
+    status: PageStatus
+    page: ReleasePage | None = None
+    # A short fixed phrase on why the page was not read.
+    reason: str = ""
+
+
+class ReleasePageReader:
+    """Read the page of one topic; the address is built here, never taken."""
+
+    def __init__(self, *, rutracker_url: str, client: ReleasePageClient | None = None) -> None:
+        self._rutracker_url = rutracker_url
+        self._client = client or ReleasePageClient()
+
+    async def read(self, ref: TrackerRef) -> ReleasePageResult:
+        url = page_url(ref, rutracker_url=self._rutracker_url)
+        fetched = await self._client.fetch(url)
+        if fetched.status is FetchStatus.NOT_FOUND:
+            return ReleasePageResult(PageStatus.NOT_FOUND, reason=fetched.reason)
+        if fetched.status is FetchStatus.UNAVAILABLE:
+            return ReleasePageResult(PageStatus.UNAVAILABLE, reason=fetched.reason)
+        try:
+            page = parse_release_page(fetched.html, tracker=ref.tracker, url=url)
+        except PageNotFoundError:
+            return ReleasePageResult(PageStatus.NOT_FOUND, reason="not found")
+        except PageParseError as exc:
+            return ReleasePageResult(PageStatus.UNPARSEABLE, reason=str(exc))
+        return ReleasePageResult(PageStatus.READ, page=page)
+
+
+__all__ = ["PageStatus", "ReleasePageReader", "ReleasePageResult"]

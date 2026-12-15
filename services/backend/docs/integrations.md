@@ -491,6 +491,33 @@ available translation, and finally to what the *arr app reported.
 `merge_default_localization` folds the *arr's own title and overview into the `eng` slot, so a
 request always has something to display even with no metadata provider configured.
 
+## Release pages (RuTracker, RuTor)
+
+`src/infrastructure/release_pages/` reads what a release holds - the dubs, the audio
+tracks, the subtitles, the episode list - from its topic page, because the release name
+says little of it. It is reading and parsing only; nothing in the API calls it yet.
+
+- **Address.** `identify_tracker(url, rutracker_url=...)` is a pure function: the host
+  (compared whole, never by suffix) names the tracker and the path gives the topic number.
+  RuTracker is `rutracker.org|net|nl` and the host of `RELEASARR_RUTRACKER_URL` (default
+  `https://rutracker.org`, set it to a mirror), path `/forum/viewtopic.php?t=<digits>`;
+  RuTor is `rutor.info|is`, path `/torrent/<digits>`. A login in the address, a port other
+  than the default (or the mirror's own), an IP, another scheme or host: refused. The address
+  that is opened is built again (`page_url`) from the setting and the number; the one a
+  caller sent is never opened.
+- **Reading.** `ReleasePageClient` sends no cookie or key, follows no redirect (a 3xx is a
+  refusal), stops at 1 MB, gives up after 15 s as a whole and decodes with the charset of the
+  header or of `<meta>` (RuTracker is cp1251). `ReleasePageReader.read` ends in one of
+  `read`, `not_found`, `unavailable` (no answer, redirect, too large, empty body) or
+  `unparseable`.
+- **Parsing.** Standard-library `html.parser`; only the description - the first post on
+  RuTracker, the `table#details` cell on RuTor - never the comments. The result
+  (`ReleasePage`) is `translation`, `audio`, `subtitles`, `sections` (spoilers, without
+  screenshots and thanks; MediaInfo cut to its tracks and 1500 characters) and the rest of
+  the description as `text`, 8000 characters in all: the text is cut first, then the other
+  spoilers, and the fields last. What a page says is written by whoever posted it - data,
+  never instructions.
+
 ## Shutdown
 
 `AppContainer.shutdown()` calls `aclose()` on any resolved service that has one — tvdb, tmdb,

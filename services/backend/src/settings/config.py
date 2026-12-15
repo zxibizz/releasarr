@@ -111,6 +111,11 @@ class AppSettings(BaseSettings):
     prowlarr_search_retries: int = Field(default=1)
     prowlarr_search_concurrency: int = Field(default=5)
 
+    # The address RuTracker answers on, mirror or not. A topic page is only ever
+    # opened on this host or on the public ones, never on an address a client
+    # sent: the host picks the parser and the address is built again from this.
+    rutracker_url: str = Field(default="https://rutracker.org")
+
     qbittorrent_url: str = Field(default="")
     qbittorrent_username: str = Field(default="")
     qbittorrent_password: SecretStr = Field(default=SecretStr(""))

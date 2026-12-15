@@ -326,6 +326,12 @@ one, so the first profile they report is used unless you pick one.
 | `RELEASARR_PROWLARR_SEARCH_RETRIES` | `1` | Retries per indexer after an error (not a timeout) before it is reported as failed |
 | `RELEASARR_PROWLARR_SEARCH_CONCURRENCY` | `5` | Maximum indexers searched at once |
 
+### RuTracker
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `RELEASARR_RUTRACKER_URL` | `https://rutracker.org` | RuTracker's address, or a mirror's; topic pages are read from here |
+
 ### qBittorrent
 
 | Variable | Default | Description |
