@@ -18,7 +18,7 @@ from src.infrastructure.release_pages.parser import (
     ReleasePage,
     parse_release_page,
 )
-from src.infrastructure.release_pages.trackers import TrackerRef, page_url
+from src.infrastructure.release_pages.trackers import TrackerRef, page_url, public_page_url
 
 
 class PageStatus(StrEnum):
@@ -45,7 +45,11 @@ def _parse(fetched: PageFetch, ref: TrackerRef, url: str) -> ReleasePage:
 
 
 class ReleasePageReader:
-    """Read the page of one topic; the address is built here, never taken."""
+    """Read the page of one topic; the address is built here, never taken.
+
+    The page is read from the configured mirror and carries the tracker's public
+    address, so the mirror's host stays with the server.
+    """
 
     def __init__(self, *, rutracker_url: str, client: ReleasePageClient | None = None) -> None:
         self._rutracker_url = rutracker_url
@@ -60,7 +64,7 @@ class ReleasePageReader:
             return ReleasePageResult(PageStatus.UNAVAILABLE, reason=fetched.reason)
         try:
             # Decoding and parsing a megabyte is CPU work: not on the event loop.
-            page = await asyncio.to_thread(_parse, fetched, ref, url)
+            page = await asyncio.to_thread(_parse, fetched, ref, public_page_url(ref))
         except PageNotFoundError:
             return ReleasePageResult(PageStatus.NOT_FOUND, reason="not found")
         except PageParseError as exc:

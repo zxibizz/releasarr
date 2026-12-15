@@ -48,7 +48,8 @@ async def test_a_page_read_comes_back_as_the_applications_record() -> None:
     assert outcome.status is PageStatus.READ
     assert outcome.page is not None
     assert outcome.page.tracker == "rutracker"
-    assert outcome.page.url == seen[0]
+    assert outcome.page.url == "https://rutracker.org/forum/viewtopic.php?t=4347359"
+    assert MIRROR not in outcome.page.url
     assert isinstance(outcome.page.sections, tuple)
 
 

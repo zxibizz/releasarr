@@ -504,7 +504,9 @@ says little of it. `GET /releases/page` is the one way in (below).
   RuTor is `rutor.info|is`, path `/torrent/<digits>`. A login in the address, a port other
   than the default (or the mirror's own), an IP, another scheme or host: refused. The address
   that is opened is built again (`page_url`) from the setting and the number; the one a
-  caller sent is never opened.
+  caller sent is never opened. The page's own `url` is not that address but the
+  tracker's public one (`public_page_url`, from the tracker and number alone), so a
+  private mirror's host never reaches a client.
 - **Reading.** `ReleasePageClient` sends no cookie or key, follows no redirect (a 3xx is a
   refusal), asks for `Accept-Encoding: identity` and refuses a body that comes encoded anyway
   (the 1 MB ceiling counts bytes as read, and a packed body would grow past it), stops at
@@ -537,7 +539,7 @@ says little of it. `GET /releases/page` is the one way in (below).
   was not read goes to the log (tracker, topic number, a fixed reason), never to the client.
   `ReleasePageReads` keeps at most two reads going per tracker and holds pages that were read
   for 10 minutes (100 at most, the oldest dropped first); a page that was not read is asked for
-  again. It sits after the rights check, so it holds public tracker content and not one user's.
+  again. A read, with the wait for its turn, is cut off after 25 s as `unavailable`. It sits after the rights check, so it holds public tracker content and not one user's.
 
 ## Shutdown
 

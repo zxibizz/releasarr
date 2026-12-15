@@ -119,6 +119,20 @@ def page_url(ref: TrackerRef, *, rutracker_url: str) -> str:
     return f"{base}{_RUTRACKER_PATH}?t={ref.topic_id}"
 
 
+def public_page_url(ref: TrackerRef) -> str:
+    """The tracker's public address of the topic, whichever address it is read from.
+
+    A mirror is a private way to read a page, not something to show: this is what
+    is handed on as the page's address, built from the tracker and the number alone.
+    """
+
+    if not _TOPIC_ID.fullmatch(ref.topic_id):
+        raise ValueError("not a topic number")
+    if ref.tracker == "rutor":
+        return f"https://rutor.info/torrent/{ref.topic_id}"
+    return f"https://rutracker.org{_RUTRACKER_PATH}?t={ref.topic_id}"
+
+
 __all__ = [
     "RUTOR_HOSTS",
     "RUTRACKER_HOSTS",
@@ -126,4 +140,5 @@ __all__ = [
     "TrackerRef",
     "identify_tracker",
     "page_url",
+    "public_page_url",
 ]

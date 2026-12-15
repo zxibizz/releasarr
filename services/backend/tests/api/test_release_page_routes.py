@@ -5,17 +5,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 
 from src.api.app import app
 from src.api.dependencies.auth import get_principal
 from src.application.interfaces.release_pages import PageStatus, TrackerTopic
 from src.application.interfaces.releases import CreateReleaseData
+from src.infrastructure.release_pages import (
+    ReleasePageClient,
+    ReleasePageReader,
+    TrackerReleasePageSource,
+)
 from tests.api.test_request_ownership import World, magnet, make_candidate, world  # noqa: F401
 from tests.fakes import FakeReleasePageSource
+from tests.infrastructure.release_pages.helpers import page_response
 
 TOPIC_URL = "https://rutracker.org/forum/viewtopic.php?t=777"
 TOPIC = TrackerTopic("rutracker", "777")
@@ -195,3 +203,34 @@ async def test_the_page_needs_a_login(world: World) -> None:
 
     assert response.status_code == 401
     assert source.identified == []
+
+
+async def test_the_mirror_is_read_from_and_never_named_in_the_answer(world: World) -> None:
+    mirror = "http://rutracker.mirror.internal:8443"
+    seen: list[str] = []
+    body = (
+        Path(__file__).parent.parent / "infrastructure/release_pages/fixtures/rutracker_n1.html"
+    ).read_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return page_response(200, content=body)
+
+    client = ReleasePageClient(transport=httpx.MockTransport(handler))
+    reader = ReleasePageReader(rutracker_url=mirror, client=client)
+    services: Any = world.container.services
+    services.release_page_source = TrackerReleasePageSource(rutracker_url=mirror, reader=reader)
+    await add_linked_release(
+        world, "rel-linked", "req-alice", f"{mirror}/forum/viewtopic.php?t=777"
+    )
+
+    by_link = await world.call("alice", "GET", page_path(url=f"{mirror}/forum/viewtopic.php?t=777"))
+    by_release = await world.call("alice", "GET", page_path(release_id="rel-linked"))
+
+    assert seen == [f"{mirror}/forum/viewtopic.php?t=777"]  # the second came from the cache
+    for response in (by_link, by_release):
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "read"
+        assert response.json()["page"]["url"] == "https://rutracker.org/forum/viewtopic.php?t=777"
+        assert "mirror" not in response.text
+        assert "8443" not in response.text

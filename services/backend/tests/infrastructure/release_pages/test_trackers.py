@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.infrastructure.release_pages import TrackerRef, identify_tracker, page_url
+from src.infrastructure.release_pages import TrackerRef, identify_tracker, page_url, public_page_url
 
 MIRROR = "https://rutracker.priv.example.net"
 
@@ -123,6 +123,14 @@ def test_the_address_is_built_again_from_the_setting() -> None:
     )
 
 
+def test_the_public_address_is_the_trackers_whatever_the_mirror() -> None:
+    assert (
+        public_page_url(TrackerRef("rutracker", "42"))
+        == "https://rutracker.org/forum/viewtopic.php?t=42"
+    )
+    assert public_page_url(TrackerRef("rutor", "9")) == "https://rutor.info/torrent/9"
+
+
 def test_a_broken_setting_falls_back_to_the_public_name() -> None:
     assert (
         page_url(TrackerRef("rutracker", "42"), rutracker_url="javascript:x")
@@ -159,6 +167,13 @@ def test_a_topic_ref_takes_only_a_number(topic: str) -> None:
         TrackerRef("rutracker", topic)
     with pytest.raises(ValueError):
         TrackerRef("rutor", topic)
+
+
+def test_public_page_url_refuses_a_ref_that_got_past_the_check() -> None:
+    ref = TrackerRef("rutracker", "1")
+    object.__setattr__(ref, "topic_id", "1/../x")
+    with pytest.raises(ValueError):
+        public_page_url(ref)
 
 
 def test_page_url_refuses_a_ref_that_got_past_the_check() -> None:

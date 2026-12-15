@@ -38,7 +38,8 @@ async def test_a_rutracker_page_is_read_from_the_configured_mirror() -> None:
     assert seen == [f"{MIRROR}/forum/viewtopic.php?t=4347359"]
     assert result.status is PageStatus.READ
     assert result.page is not None
-    assert result.page.url == seen[0]
+    # Read from the mirror, and said to be the public topic.
+    assert result.page.url == "https://rutracker.org/forum/viewtopic.php?t=4347359"
     assert any("Ancord" in s.text for s in result.page.sections)
 
 

@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `not_found`, `unavailable`, `unparseable` or `unsupported`) and a `page` when it was read. The
   address that is opened is built from the tracker and the topic number, never taken from the
   caller or from a result, and a link to any other host is `unsupported`. At most two pages are
-  read from a tracker at a time, and a page read is kept for ten minutes.
+  read from a tracker at a time, a page read is kept for ten minutes, and a page that takes more
+  than 25 seconds to get is `unavailable`. The page's `url` is always the tracker's public
+  address, even when it was read from a configured mirror.
 
 ## [0.17.3] - 2026-12-12
 

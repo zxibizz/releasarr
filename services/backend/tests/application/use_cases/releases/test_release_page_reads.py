@@ -114,3 +114,46 @@ def test_identify_is_the_sources() -> None:
 
     assert ReleasePageReads(source).identify("https://x.test/1") == topic(1)
     assert ReleasePageReads(source).identify("https://x.test/2") is None
+
+
+async def test_a_read_that_overruns_the_deadline_is_unavailable_and_frees_its_turn() -> None:
+    source = SlowSource()
+    reads = ReleasePageReads(source, per_tracker=1, deadline_seconds=0.05)
+
+    outcome = await reads.read(topic(1))
+
+    assert outcome.status is PageStatus.UNAVAILABLE
+    assert outcome.page is None
+    assert outcome.reason == "timed out"
+    # The turn is free again: the next read gets in at once and is read.
+    source.release.set()
+    again = await reads.read(topic(2))
+    assert again.status is PageStatus.READ
+    assert source.running == 0
+
+
+async def test_the_wait_for_a_turn_counts_toward_the_deadline() -> None:
+    source = FakeReleasePageSource()
+    reads = ReleasePageReads(source, per_tracker=1, deadline_seconds=0.05)
+    # Every turn is taken by reads that are not going to end in time.
+    taken = asyncio.Semaphore(1)
+    await taken.acquire()
+    reads._limits["rutracker"] = taken
+
+    queued = await reads.read(topic(2))
+
+    assert queued.status is PageStatus.UNAVAILABLE
+    assert queued.reason == "timed out"
+    assert source.read_topics == []
+    # Giving up leaves the turns as they were found.
+    assert taken.locked()
+
+
+async def test_a_timed_out_page_is_not_remembered() -> None:
+    source = SlowSource()
+    reads = ReleasePageReads(source, deadline_seconds=0.02)
+
+    assert (await reads.read(topic(1))).status is PageStatus.UNAVAILABLE
+    source.release.set()
+    assert (await reads.read(topic(1))).status is PageStatus.READ
+    assert source.read_topics == [topic(1), topic(1)]

@@ -26,6 +26,7 @@ from src.infrastructure.release_pages.trackers import (
     TrackerRef,
     identify_tracker,
     page_url,
+    public_page_url,
 )
 
 __all__ = [
@@ -48,4 +49,5 @@ __all__ = [
     "identify_tracker",
     "page_url",
     "parse_release_page",
+    "public_page_url",
 ]

@@ -20,6 +20,9 @@ READS_PER_TRACKER = 2
 # a topic says costs nothing; a longer life would show a stale page after an edit.
 PAGE_TTL_SECONDS = 600.0
 MAX_CACHED_PAGES = 100
+# The wait for a turn and the read together: behind a tracker that answers slowly
+# a queue would otherwise hold every caller for as long as the queue is long.
+READ_DEADLINE_SECONDS = 25.0
 
 
 class ReleasePageReads:
@@ -38,12 +41,14 @@ class ReleasePageReads:
         per_tracker: int = READS_PER_TRACKER,
         ttl_seconds: float = PAGE_TTL_SECONDS,
         max_pages: int = MAX_CACHED_PAGES,
+        deadline_seconds: float = READ_DEADLINE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._source = source
         self._per_tracker = per_tracker
         self._ttl = ttl_seconds
         self._max_pages = max_pages
+        self._deadline = deadline_seconds
         self._clock = clock
         self._limits: dict[str, asyncio.Semaphore] = {}
         self._pages: OrderedDict[tuple[str, str], tuple[float, PageReadOutcome]] = OrderedDict()
@@ -55,11 +60,15 @@ class ReleasePageReads:
         if (cached := self._cached(topic)) is not None:
             return cached
         limit = self._limits.setdefault(topic.tracker, asyncio.Semaphore(self._per_tracker))
-        async with limit:
-            # Another caller may have read it while this one waited its turn.
-            if (cached := self._cached(topic)) is not None:
-                return cached
-            outcome = await self._source.read(topic)
+        try:
+            # A caller cut off by the deadline gives its turn up on the way out.
+            async with asyncio.timeout(self._deadline), limit:
+                # Another caller may have read it while this one waited its turn.
+                if (cached := self._cached(topic)) is not None:
+                    return cached
+                outcome = await self._source.read(topic)
+        except TimeoutError:
+            return PageReadOutcome(PageStatus.UNAVAILABLE, reason="timed out")
         if outcome.status is PageStatus.READ:
             self._remember(topic, outcome)
         return outcome
@@ -83,4 +92,10 @@ class ReleasePageReads:
             self._pages.popitem(last=False)
 
 
-__all__ = ["MAX_CACHED_PAGES", "PAGE_TTL_SECONDS", "READS_PER_TRACKER", "ReleasePageReads"]
+__all__ = [
+    "MAX_CACHED_PAGES",
+    "PAGE_TTL_SECONDS",
+    "READS_PER_TRACKER",
+    "READ_DEADLINE_SECONDS",
+    "ReleasePageReads",
+]

@@ -356,7 +356,8 @@ export interface paths {
          *     and the address is built again from the tracker's public name or the
          *     configured RuTracker mirror. Redirects are not followed. A link to any
          *     other host is `unsupported`. Pages read are kept for ten minutes, and at
-         *     most two are read from one tracker at a time.
+         *     most two are read from one tracker at a time. Waiting for a turn and
+         *     reading together take at most 25 seconds, then the answer is `unavailable`.
          *
          *     An unreadable page is still a `200` with the reason in `status`; why it
          *     could not be read is in the server's log, not in the answer.
@@ -1790,7 +1791,12 @@ export interface components {
         ReleasePageContent: {
             /** @enum {string} */
             tracker: "rutracker" | "rutor";
-            /** @description The address that was opened. */
+            /**
+             * @description The topic's public address on the tracker (`https://rutracker.org/...`,
+             *     `https://rutor.info/...`), built from the tracker and the topic number. It
+             *     is that also when the page was read from a configured mirror, whose address
+             *     is never given out.
+             */
             url: string;
             title: string;
             /** @description The dubs and voice-over named in the description. */
