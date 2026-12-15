@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /releases/page` reads the page of a release on its tracker.** Give it a `release_id` -
+  a result of your own search, or a stored release you may see - or a `url` you were sent, and
+  it returns what the RuTracker or RuTor topic says: the dubs, the audio and subtitle tracks and
+  the sections of the description. The answer is always `200` with a `status` (`read`,
+  `not_found`, `unavailable`, `unparseable` or `unsupported`) and a `page` when it was read. The
+  address that is opened is built from the tracker and the topic number, never taken from the
+  caller or from a result, and a link to any other host is `unsupported`. At most two pages are
+  read from a tracker at a time, and a page read is kept for ten minutes.
+
 ## [0.17.3] - 2026-12-12
 
 ### Fixed

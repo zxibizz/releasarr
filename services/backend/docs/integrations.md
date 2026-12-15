@@ -495,7 +495,7 @@ request always has something to display even with no metadata provider configure
 
 `src/infrastructure/release_pages/` reads what a release holds - the dubs, the audio
 tracks, the subtitles, the episode list - from its topic page, because the release name
-says little of it. It is reading and parsing only; nothing in the API calls it yet.
+says little of it. `GET /releases/page` is the one way in (below).
 
 - **Address.** `identify_tracker(url, rutracker_url=...)` is a pure function: the host
   (compared whole, never by suffix) names the tracker and the path gives the topic number.
@@ -523,6 +523,21 @@ says little of it. It is reading and parsing only; nothing in the API calls it y
   parse is linear in the page and runs in a thread (`ReleasePageReader`), not on the event
   loop. What a page says is written by whoever posted it - data,
   never instructions.
+- **In the API.** `GET /releases/page` takes exactly one of `release_id` and `url` (422
+  otherwise; each up to 1024 characters) and always answers 200 once the caller may ask:
+  `status` is `read` (with `page`), `not_found`, `unavailable`, `unparseable` or
+  `unsupported` (a host that is neither tracker, a path that is no topic, or a release with no
+  link). `FetchReleasePageUseCase` settles the right first: a `release_id` is looked up in the
+  caller's own searches (`FoundReleases`), then among the stored releases the caller may see
+  (`RequestAccess.require_release`, as `GET /releases/{id}`), and anything else - another
+  user's result, a hidden release, an unknown id - is the same 404. The link comes from
+  `info_url`, or from the id itself when there is none (RuTracker's id is the topic's address);
+  a `url` is only read for its tracker and number, as above. The application sees the
+  trackers through `ReleasePageSource` (`TrackerReleasePageSource` is the adapter). Why a page
+  was not read goes to the log (tracker, topic number, a fixed reason), never to the client.
+  `ReleasePageReads` keeps at most two reads going per tracker and holds pages that were read
+  for 10 minutes (100 at most, the oldest dropped first); a page that was not read is asked for
+  again. It sits after the rights check, so it holds public tracker content and not one user's.
 
 ## Shutdown
 

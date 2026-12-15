@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.exceptions import RequestValidationError
 
 from src.api.dependencies import require_user
 from src.api.dependencies.access import (
@@ -47,6 +49,7 @@ from src.application.use_cases.releases.dto import (
     ReleasesPageDTO,
     ReleaseWarningDTO,
 )
+from src.application.use_cases.releases.fetch_release_page import FetchReleasePageUseCase
 from src.application.use_cases.releases.get_release import GetReleaseUseCase
 from src.application.use_cases.releases.list_releases import ListReleasesUseCase
 from src.application.use_cases.releases.pause_release import PauseReleaseUseCase
@@ -81,6 +84,8 @@ from src.schemas.releases import (
     ReleaseFileMappingSuggestion,
     ReleaseFileMappingSuggestions,
     ReleaseFileMappingsUpdate,
+    ReleasePageContent,
+    ReleasePageResponse,
     ReleaseRefreshResponse,
     ReleaseSearchResponse,
     ReleaseSearchResult,
@@ -152,6 +157,12 @@ def _download_search_torrent_use_case(
     container: AppContainer = Depends(_get_container),
 ) -> DownloadSearchTorrentUseCase:
     return container.use_cases.releases.download_search_torrent
+
+
+def _fetch_release_page_use_case(
+    container: AppContainer = Depends(_get_container),
+) -> FetchReleasePageUseCase:
+    return container.use_cases.releases.fetch_release_page
 
 
 def _get_url_base(container: AppContainer = Depends(_get_container)) -> str:
@@ -273,6 +284,18 @@ SEARCH_TORRENT_RESPONSES = error_responses(
         ),
         status.HTTP_502_BAD_GATEWAY: "Prowlarr did not hand over a readable torrent file.",
         status.HTTP_503_SERVICE_UNAVAILABLE: _PROWLARR_NOT_CONFIGURED,
+        status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
+    }
+)
+
+RELEASE_PAGE_RESPONSES = error_responses(
+    {
+        status.HTTP_401_UNAUTHORIZED: "Authentication required.",
+        status.HTTP_404_NOT_FOUND: (
+            "No such result from the caller's searches and no such release among the "
+            "ones they may see."
+        ),
+        status.HTTP_422_UNPROCESSABLE_CONTENT: "Not exactly one of `release_id` and `url`.",
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
 )
@@ -551,6 +574,36 @@ async def download_search_torrent(
             "Content-Disposition": _content_disposition(dto.filename),
             "Cache-Control": "no-store",
         },
+    )
+
+
+def _page_query_error(message: str) -> RequestValidationError:
+    return RequestValidationError(
+        [{"type": "value_error", "loc": ("query",), "msg": message, "input": None}]
+    )
+
+
+# Before ``/{releaseId:path}``, which would take "page" for a release.
+@router.get(
+    "/page",
+    response_model=ReleasePageResponse,
+    response_model_exclude_none=True,
+    responses=RELEASE_PAGE_RESPONSES,
+)
+async def get_release_page(
+    release_id: str | None = Query(default=None, min_length=1, max_length=1024),
+    url: str | None = Query(default=None, min_length=1, max_length=1024),
+    principal: Principal = Depends(require_user),
+    use_case: FetchReleasePageUseCase = Depends(_fetch_release_page_use_case),
+) -> ReleasePageResponse:
+    if (release_id is None) == (url is None):
+        raise _page_query_error("Pass exactly one of release_id and url")
+    dto = await use_case.execute(
+        user_id=principal.user.id, scope=principal.scope, release_id=release_id, url=url
+    )
+    return ReleasePageResponse(
+        status=dto.status.value,
+        page=ReleasePageContent.model_validate(asdict(dto.page)) if dto.page else None,
     )
 
 

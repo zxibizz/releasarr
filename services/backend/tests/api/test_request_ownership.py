@@ -610,6 +610,8 @@ NAMED_IN_THE_QUERY_OR_BODY = {
     ("GET", "/releases", "request_id"),
     ("GET", "/releases/search", "request_id"),
     ("GET", "/releases/search/torrent", "release_id"),
+    # The caller's own search first, then a stored release only if they may see it.
+    ("GET", "/releases/page", "release_id"),
     ("POST", "/releases", "request_ids"),
     ("PUT", "/releases/{releaseId}/files/mapping", "request_id"),
     ("POST", "/requests/{requestId}/releases/download", "release_id"),

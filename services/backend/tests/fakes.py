@@ -37,6 +37,12 @@ from src.application.interfaces.media_requests import (
     UpdateMediaRequestData,
 )
 from src.application.interfaces.radarr import MovieDetails, MovieImportFile, MovieLookup
+from src.application.interfaces.release_pages import (
+    PageReadOutcome,
+    PageStatus,
+    ReleasePageRecord,
+    TrackerTopic,
+)
 from src.application.interfaces.releases import (
     CreateReleaseData,
     FetchedDownload,
@@ -1079,10 +1085,54 @@ class InMemoryReleaseDownloadService(ReleaseDownloadService):
         return str(self.download_dir)
 
 
+def make_release_page(topic: TrackerTopic | None = None) -> ReleasePageRecord:
+    topic = topic or TrackerTopic("rutracker", "1")
+    return ReleasePageRecord(
+        tracker=topic.tracker,
+        url=f"https://{topic.tracker}.test/{topic.topic_id}",
+        title="Example Show / 1080p",
+        translation=("Ancord",),
+        audio=("Russian AC3",),
+        subtitles=(),
+        sections=(),
+        text="Description",
+        truncated=False,
+    )
+
+
+class FakeReleasePageSource:
+    """Topics by number; ``identify`` knows the addresses it was given.
+
+    ``outcomes`` says what a topic answers with, a page when it is not named.
+    """
+
+    def __init__(
+        self,
+        addresses: dict[str, TrackerTopic] | None = None,
+        outcomes: dict[str, PageStatus] | None = None,
+    ) -> None:
+        self.addresses = addresses or {}
+        self.outcomes = outcomes or {}
+        self.identified: list[str] = []
+        self.read_topics: list[TrackerTopic] = []
+
+    def identify(self, url: str) -> TrackerTopic | None:
+        self.identified.append(url)
+        return self.addresses.get(url)
+
+    async def read(self, topic: TrackerTopic) -> PageReadOutcome:
+        self.read_topics.append(topic)
+        status = self.outcomes.get(topic.topic_id, PageStatus.READ)
+        if status is PageStatus.READ:
+            return PageReadOutcome(status, make_release_page(topic))
+        return PageReadOutcome(status, reason="fake")
+
+
 __all__ = [
     "NO_GRABBERS",
     "FakeMediaRequestRepository",
     "FakeRadarrService",
+    "FakeReleasePageSource",
     "FakeSonarrService",
     "FakeTmdbService",
     "FakeTvdbService",
@@ -1102,5 +1152,6 @@ __all__ = [
     "UnusedTvdbSearch",
     "make_movie_details",
     "make_record",
+    "make_release_page",
     "make_series_details",
 ]

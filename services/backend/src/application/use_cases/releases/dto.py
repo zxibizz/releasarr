@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from src.application.interfaces.release_pages import PageStatus, ReleasePageRecord
 from src.domain.enums import ReleaseFileSkipReason, ReleaseStatus, RequestWarningCode
 
 
@@ -103,6 +104,14 @@ class ReleaseSearchResultDTO:
 
 
 @dataclass(slots=True)
+class ReleasePageDTO:
+    """What came of opening a release's page; ``page`` only when it was read."""
+
+    status: PageStatus
+    page: ReleasePageRecord | None = None
+
+
+@dataclass(slots=True)
 class SearchTorrentDTO:
     """A search result's .torrent file, ready to hand to the caller."""
 
@@ -154,6 +163,7 @@ __all__ = [
     "ReleaseFileDTO",
     "ReleaseFileMappingDTO",
     "ReleaseFileMappingSuggestionDTO",
+    "ReleasePageDTO",
     "ReleaseSearchResponseDTO",
     "ReleaseSearchResultDTO",
     "ReleasesPageDTO",

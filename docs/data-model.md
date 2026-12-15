@@ -422,7 +422,8 @@ the exception: one that the sync makes while Sonarr is being waited for is the c
 What a search turned up belongs to the user who searched and the request they searched for
 (`FoundReleases`, in memory, up to 5000 results per user until a restart or a settings change). A
 grab resolves its `release_id` there and nowhere else, so it can only be one the caller was shown,
-and always goes to the request in the path.
+and always goes to the request in the path. `GET /releases/page` resolves a `release_id` there
+first as well, then among the stored releases the caller may see.
 
 ### Known limitations
 

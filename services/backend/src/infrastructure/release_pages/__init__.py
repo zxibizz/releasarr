@@ -20,6 +20,7 @@ from src.infrastructure.release_pages.reader import (
     ReleasePageReader,
     ReleasePageResult,
 )
+from src.infrastructure.release_pages.source import TrackerReleasePageSource
 from src.infrastructure.release_pages.trackers import (
     TrackerName,
     TrackerRef,
@@ -43,6 +44,7 @@ __all__ = [
     "ReleasePageResult",
     "TrackerName",
     "TrackerRef",
+    "TrackerReleasePageSource",
     "identify_tracker",
     "page_url",
     "parse_release_page",

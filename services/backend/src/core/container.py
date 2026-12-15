@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.engine import make_url
 
 from src import __version__
+from src.application.interfaces.release_pages import ReleasePageSource
 from src.application.interfaces.releases import (
     ReleaseDownloadService,
     ReleaseLifecycleService,
@@ -57,6 +58,7 @@ from src.application.use_cases.releases.delete_release import DeleteReleaseUseCa
 from src.application.use_cases.releases.download_search_torrent import (
     DownloadSearchTorrentUseCase,
 )
+from src.application.use_cases.releases.fetch_release_page import FetchReleasePageUseCase
 from src.application.use_cases.releases.found_releases import FoundReleases
 from src.application.use_cases.releases.get_release import GetReleaseUseCase
 from src.application.use_cases.releases.list_releases import ListReleasesUseCase
@@ -68,6 +70,7 @@ from src.application.use_cases.releases.queue_manual_release import (
 from src.application.use_cases.releases.queue_release_download import (
     QueueReleaseDownloadUseCase,
 )
+from src.application.use_cases.releases.release_page_reads import ReleasePageReads
 from src.application.use_cases.releases.replace_existing import ExistingReleaseReplacer
 from src.application.use_cases.releases.resume_release import ResumeReleaseUseCase
 from src.application.use_cases.releases.search_release_sources import (
@@ -137,6 +140,7 @@ from src.infrastructure.qbittorrent import (
     QbittorrentReleaseLifecycleService,
 )
 from src.infrastructure.radarr import RadarrHttpClient
+from src.infrastructure.release_pages import TrackerReleasePageSource
 from src.infrastructure.releases import SqlAlchemyReleaseRepository
 from src.infrastructure.request_warnings import SqlAlchemyRequestWarningRepository
 from src.infrastructure.settings import LayeredSettingsProvider, SqlAlchemyAppSettingsRepository
@@ -234,6 +238,18 @@ class ServiceContainer:
         """
 
         return FoundReleases()
+
+    @cached_property
+    def release_page_source(self) -> ReleasePageSource:
+        """The trackers' pages, read from the mirror the settings name."""
+
+        return TrackerReleasePageSource(rutracker_url=self._container.settings.rutracker_url)
+
+    @cached_property
+    def release_pages(self) -> ReleasePageReads:
+        """What was read of them lately, dropped with the clients when settings change."""
+
+        return ReleasePageReads(self.release_page_source)
 
     @cached_property
     def indexer_directory(self) -> ProwlarrIndexerDirectory:
@@ -785,6 +801,14 @@ class ReleaseUseCases:
         return DownloadSearchTorrentUseCase(
             search_service=self._container.services.release_search,
             found_releases=self._container.services.found_releases,
+        )
+
+    @cached_property
+    def fetch_release_page(self) -> FetchReleasePageUseCase:
+        return FetchReleasePageUseCase(
+            found_releases=self._container.services.found_releases,
+            access=self._container.use_cases.media_requests.access,
+            reads=self._container.services.release_pages,
         )
 
     @cached_property

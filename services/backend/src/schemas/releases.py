@@ -156,6 +156,28 @@ class SearchIndexersResponse(APIModel):
     indexers: list[SearchIndexer]
 
 
+class ReleasePageSection(APIModel):
+    title: str
+    text: str
+
+
+class ReleasePageContent(APIModel):
+    tracker: Literal["rutracker", "rutor"]
+    url: str
+    title: str
+    translation: list[str]
+    audio: list[str]
+    subtitles: list[str]
+    sections: list[ReleasePageSection]
+    text: str
+    truncated: bool
+
+
+class ReleasePageResponse(APIModel):
+    status: Literal["read", "not_found", "unavailable", "unparseable", "unsupported"]
+    page: ReleasePageContent | None = None
+
+
 class ReleaseDownloadRequest(APIModel):
     release_id: str
     existing_releases: ExistingReleasesAction | None = None
@@ -184,6 +206,9 @@ __all__ = [
     "ReleaseFileMappingSuggestion",
     "ReleaseFileMappingSuggestions",
     "ReleaseFileMappingsUpdate",
+    "ReleasePageContent",
+    "ReleasePageResponse",
+    "ReleasePageSection",
     "ReleaseRefreshResponse",
     "ReleaseSearchResponse",
     "ReleaseSearchResult",
