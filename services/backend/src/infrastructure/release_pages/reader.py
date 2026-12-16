@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
 
+from src.infrastructure.release_pages.anilibria import parse_anilibria_release
 from src.infrastructure.release_pages.client import (
     FetchStatus,
     PageFetch,
@@ -40,6 +41,8 @@ class ReleasePageResult:
 
 
 def _parse(fetched: PageFetch, ref: TrackerRef, url: str) -> ReleasePage:
+    if ref.tracker == "anilibria":
+        return parse_anilibria_release(fetched.body, url=url)
     markup = decode_page(fetched.body, fetched.content_type)
     return parse_release_page(markup, tracker=ref.tracker, url=url)
 
@@ -57,7 +60,7 @@ class ReleasePageReader:
 
     async def read(self, ref: TrackerRef) -> ReleasePageResult:
         url = page_url(ref, rutracker_url=self._rutracker_url)
-        fetched = await self._client.fetch(url)
+        fetched = await self._client.fetch(url, json_only=ref.tracker == "anilibria")
         if fetched.status is FetchStatus.NOT_FOUND:
             return ReleasePageResult(PageStatus.NOT_FOUND, reason=fetched.reason)
         if fetched.status is FetchStatus.UNAVAILABLE:

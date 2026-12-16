@@ -62,7 +62,6 @@ def test_supported_addresses_are_recognised(url: str, expected: TrackerRef) -> N
         "https://rutor.info/search/0/0/0/0/x",
         "https://rutor.info:8080/torrent/1",
         "https://user@rutor.info/torrent/1",
-        "https://nnmclub.to/forum/viewtopic.php?t=1",
         "",
         "not a url",
     ],

@@ -162,7 +162,7 @@ class ReleasePageSection(APIModel):
 
 
 class ReleasePageContent(APIModel):
-    tracker: Literal["rutracker", "rutor"]
+    tracker: Literal["rutracker", "rutor", "nnmclub", "anilibria"]
     url: str
     title: str
     translation: list[str]

@@ -491,7 +491,7 @@ available translation, and finally to what the *arr app reported.
 `merge_default_localization` folds the *arr's own title and overview into the `eng` slot, so a
 request always has something to display even with no metadata provider configured.
 
-## Release pages (RuTracker, RuTor)
+## Release pages (RuTracker, RuTor, NNM-Club, AniLibria)
 
 `src/infrastructure/release_pages/` reads what a release holds - the dubs, the audio
 tracks, the subtitles, the episode list - from its topic page, because the release name
@@ -507,6 +507,17 @@ says little of it. `GET /releases/page` is the one way in (below).
   caller sent is never opened. The page's own `url` is not that address but the
   tracker's public one (`public_page_url`, from the tracker and number alone), so a
   private mirror's host never reaches a client.
+- **NNM-Club and AniLibria.** NNM-Club is `nnmclub.to`, path `/forum/viewtopic.php?t=<digits>`,
+  read as HTML in cp1251 like RuTracker (first post only; a missing topic is an HTTP 200 with
+  "Темы, которую вы запросили, не существует", read as `not_found`; the file list is hidden
+  from a guest, which the page says and marks `truncated`). AniLibria's site is a SPA that
+  redirects, so it is read from its JSON API instead (`anilibria.py`): a link is
+  `anilibria.tv/release/<alias>.html` or `aniliberty.top|www.aniliberty.top/anime/releases/release/<alias>[/...]`
+  (alias `[a-z0-9]+(-[a-z0-9]+)*`, up to 200 characters, and it is the topic number of `TrackerRef`),
+  the one request is `https://aniliberty.top/api/v1/anime/releases/<alias>` (`application/json`
+  only, the same client and limits), and the releases' torrents come inside it. It names the
+  voices (`members`, role `voicing`) and whether the subtitles are burnt in, never tracks or
+  languages. The JSON is untrusted: a key that is missing, `null` or of another type is skipped.
 - **Reading.** `ReleasePageClient` sends no cookie or key, follows no redirect (a 3xx is a
   refusal), asks for `Accept-Encoding: identity` and refuses a body that comes encoded anyway
   (the 1 MB ceiling counts bytes as read, and a packed body would grow past it), stops at

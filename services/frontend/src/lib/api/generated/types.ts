@@ -354,8 +354,9 @@ export interface paths {
          *     The address that is opened is never the one the caller sent, nor a
          *     result's `info_url`: the tracker and the topic number are read from it
          *     and the address is built again from the tracker's public name or the
-         *     configured RuTracker mirror. Redirects are not followed. A link to any
-         *     other host is `unsupported`. Pages read are kept for ten minutes, and at
+         *     configured RuTracker mirror. Redirects are not followed. AniLibria is read
+         *     from its JSON API, which names the voices but not the tracks or subtitle
+         *     languages. A link to any other host is `unsupported`. Pages read are kept for ten minutes, and at
          *     most two are read from one tracker at a time. Waiting for a turn and
          *     reading together take at most 25 seconds, then the answer is `unavailable`.
          *
@@ -1790,11 +1791,12 @@ export interface components {
          */
         ReleasePageContent: {
             /** @enum {string} */
-            tracker: "rutracker" | "rutor";
+            tracker: "rutracker" | "rutor" | "nnmclub" | "anilibria";
             /**
              * @description The topic's public address on the tracker (`https://rutracker.org/...`,
-             *     `https://rutor.info/...`), built from the tracker and the topic number. It
-             *     is that also when the page was read from a configured mirror, whose address
+             *     `https://rutor.info/...`, `https://nnmclub.to/...`,
+             *     `https://aniliberty.top/...`), built from the tracker and the topic number
+             *     (for AniLibria, the release's alias). It is that also when the page was read from a configured mirror, whose address
              *     is never given out.
              */
             url: string;
@@ -3551,7 +3553,7 @@ export interface operations {
                  *     or of a stored release the caller may see. Not Base64-encoded.
                  */
                 release_id?: string;
-                /** @description A link to a topic on RuTracker or RuTor, as a user sent it. */
+                /** @description A link to a topic or release on RuTracker, RuTor, NNM-Club or AniLibria, as a user sent it. */
                 url?: string;
             };
             header?: never;

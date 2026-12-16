@@ -1,0 +1,211 @@
+{
+ "id": 8601,
+ "type": {
+  "value": "TV",
+  "description": "ТВ"
+ },
+ "year": 2020,
+ "name": {
+  "main": "Революция книжного червя 2",
+  "english": "Honzuki no Gekokujou: Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen 2nd Season",
+  "alternative": "Власть книжного червя 2"
+ },
+ "alias": "honzuki-no-gekokujou-shisho-ni-naru-tame-ni-wa-shudan-wo-erandeiraremasen-2nd-season",
+ "season": {
+  "value": "spring",
+  "description": "Весна"
+ },
+ "fresh_at": "2020-07-01T12:58:50+00:00",
+ "created_at": "2020-07-01T12:58:50+00:00",
+ "updated_at": "2024-08-02T19:53:28+00:00",
+ "is_ongoing": false,
+ "age_rating": {
+  "value": "R16_PLUS",
+  "label": "16+",
+  "is_adult": false,
+  "description": "Для людей, достигших возраста шестнадцати лет (16+)"
+ },
+ "publish_day": {
+  "value": 6,
+  "description": "Суббота"
+ },
+ "description": "Продолжение истории о Мотосо Урано, которая после смерти переродилась в параллельном мире в теле маленькой девочки-простолюдинки по имени Майн. В этом месте книги являются большой роскошью и доступны лишь знатным особам или священнослужителям. Преследуя цель получить доступ к книгам, а также спастись от болезни под названием \"Пожирание\", она принимает решение стать жрицей в соборе, где ей смогут помочь избавляться от излишек маны и продолжать жить своей жизнью.",
+ "notification": null,
+ "episodes_total": 12,
+ "is_in_production": false,
+ "is_blocked_by_geo": false,
+ "is_blocked_by_copyrights": false,
+ "is_comments_closed": false,
+ "comments_count": 619,
+ "added_in_users_favorites": 5345,
+ "average_duration_of_episode": 24,
+ "added_in_planned_collection": 82,
+ "added_in_watched_collection": 1352,
+ "added_in_watching_collection": 43,
+ "added_in_postponed_collection": 6,
+ "added_in_abandoned_collection": 14,
+ "members": [
+  {
+   "id": "e3d652a8-789c-11ec-ae92-0242ac120002",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "ELeyna"
+  },
+  {
+   "id": "e3d652c2-789c-11ec-ae92-0242ac120002",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "Zozya"
+  },
+  {
+   "id": "e3d652df-789c-11ec-ae92-0242ac120002",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "Crowley"
+  },
+  {
+   "id": "e3da25b0-789c-11ec-ae92-0242ac120002",
+   "role": {
+    "value": "decorating",
+    "description": "Оформление"
+   },
+   "nickname": "Kiota"
+  },
+  {
+   "id": "e3dcfd8d-789c-11ec-ae92-0242ac120002",
+   "role": {
+    "value": "timing",
+    "description": "Работа со звуком"
+   },
+   "nickname": "Пиратехник"
+  }
+ ],
+ "episodes": [
+  {
+   "ordinal": 1,
+   "name": null
+  },
+  {
+   "ordinal": 2,
+   "name": null
+  },
+  {
+   "ordinal": 3,
+   "name": null
+  },
+  {
+   "ordinal": 4,
+   "name": null
+  },
+  {
+   "ordinal": 5,
+   "name": null
+  },
+  {
+   "ordinal": 6,
+   "name": null
+  },
+  {
+   "ordinal": 7,
+   "name": null
+  },
+  {
+   "ordinal": 8,
+   "name": null
+  },
+  {
+   "ordinal": 9,
+   "name": null
+  },
+  {
+   "ordinal": 10,
+   "name": null
+  },
+  {
+   "ordinal": 11,
+   "name": null
+  },
+  {
+   "ordinal": 12,
+   "name": null
+  }
+ ],
+ "torrents": [
+  {
+   "id": 10957,
+   "hash": "b4fcc85fc4b355efacf1b0aed68a688f27ea3b05",
+   "size": 17691387475,
+   "type": {
+    "value": "WEBRip",
+    "description": "WEBRip"
+   },
+   "label": "Honzuki no Gekokujou- Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen 2nd Season - AniLiberty.TOP [WEBRip 1080p][AVC][1-12]",
+   "codec": {
+    "value": "x264/AVC",
+    "label": "AVC",
+    "description": "x264/AVC",
+    "label_color": null,
+    "label_is_visible": false
+   },
+   "color": {
+    "value": null,
+    "description": null
+   },
+   "seeders": 12,
+   "quality": {
+    "value": "1080p",
+    "description": "1080p"
+   },
+   "bitrate": null,
+   "filename": "Honzuki no Gekokujou- Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen 2nd Season - AniLiberty.TOP [WEBRip 1080p][AVC][1-12].torrent",
+   "leechers": 0,
+   "sort_order": 0,
+   "created_at": "2020-07-01T12:17:00+00:00",
+   "updated_at": "2020-07-01T12:17:00+00:00",
+   "is_hardsub": false,
+   "description": "1-12",
+   "completed_times": 5140
+  },
+  {
+   "id": 10958,
+   "hash": "8f90d63bb29b2b1eec6a59e314baaf456fd63313",
+   "size": 2578995165,
+   "type": {
+    "value": "WEBRip",
+    "description": "WEBRip"
+   },
+   "label": "Honzuki no Gekokujou- Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen 2nd Season - AniLiberty.TOP [WEBRip 1080p][HEVC][1-12]",
+   "codec": {
+    "value": "x265/HEVC",
+    "label": "HEVC",
+    "description": "x265/HEVC",
+    "label_color": "#FFEB3B",
+    "label_is_visible": true
+   },
+   "color": {
+    "value": null,
+    "description": null
+   },
+   "seeders": 29,
+   "quality": {
+    "value": "1080p",
+    "description": "1080p"
+   },
+   "bitrate": null,
+   "filename": "Honzuki no Gekokujou- Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen 2nd Season - AniLiberty.TOP [WEBRip 1080p][HEVC][1-12].torrent",
+   "leechers": 0,
+   "sort_order": 1,
+   "created_at": "2020-07-01T12:17:29+00:00",
+   "updated_at": "2020-07-01T12:17:29+00:00",
+   "is_hardsub": false,
+   "description": "1-12",
+   "completed_times": 11367
+  }
+ ]
+}

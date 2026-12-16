@@ -29,6 +29,7 @@ _HEADERS = {
     "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
     "Accept-Language": "ru,en;q=0.5",
 }
+_JSON_HEADERS = {**_HEADERS, "Accept": "application/json"}
 _HEADER_CHARSET = re.compile(r"charset\s{0,5}=\s{0,5}[\"']?([A-Za-z0-9_.:-]{1,40})", re.IGNORECASE)
 _META_CHARSET = re.compile(
     rb"<meta[^<>]{1,300}?charset\s{0,5}=\s{0,5}[\"']?([A-Za-z0-9_.:-]{1,40})", re.IGNORECASE
@@ -96,20 +97,22 @@ class ReleasePageClient:
         self._max_bytes = max_bytes
         self._deadline = deadline_seconds
 
-    async def fetch(self, url: str) -> PageFetch:
+    async def fetch(self, url: str, *, json_only: bool = False) -> PageFetch:
+        """Read ``url``; with ``json_only`` only an ``application/json`` answer counts."""
+
         try:
             async with asyncio.timeout(self._deadline):
-                return await self._fetch(url)
+                return await self._fetch(url, json_only)
         except TimeoutError:
             return _unavailable("timeout")
         except (httpx.HTTPError, httpx.InvalidURL):
             return _unavailable("connection")
 
-    async def _fetch(self, url: str) -> PageFetch:
+    async def _fetch(self, url: str, json_only: bool) -> PageFetch:
         # A client of its own per page: nothing a tracker sets as a cookie
         # survives into the next request.
         async with build_async_client(
-            headers=_HEADERS,
+            headers=_JSON_HEADERS if json_only else _HEADERS,
             timeout=self._deadline,
             transport=self._transport,
             trust_env=False,
@@ -126,6 +129,11 @@ class ReleasePageClient:
                 encoding = response.headers.get("content-encoding", "").strip().lower()
                 if encoding and encoding != "identity":
                     return _unavailable("encoded")
+                content_type = response.headers.get("content-type")
+                if json_only and (content_type or "").split(";")[0].strip().lower() != (
+                    "application/json"
+                ):
+                    return _unavailable("not json")
                 length = response.headers.get("content-length")
                 if length and length.isdigit() and int(length) > self._max_bytes:
                     return _unavailable("too large")
@@ -136,7 +144,6 @@ class ReleasePageClient:
                     if size > self._max_bytes:
                         return _unavailable("too large")
                     chunks.append(chunk)
-                content_type = response.headers.get("content-type")
         body = b"".join(chunks)
         if not body.strip():
             return _unavailable("empty")

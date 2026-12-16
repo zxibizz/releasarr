@@ -90,6 +90,9 @@ _MEDIAINFO_KEYS = frozenset(
     }
 )
 _NOT_FOUND_MARKERS = ("Тема не найдена", "Тема не существует")
+_NNM_NOT_FOUND = "Темы, которую вы запросили, не существует"
+_NNM_GUEST_ONLY = re.compile(r"доступен только для зарегистрированных", re.IGNORECASE)
+_NNM_GUEST_NOTE = "Список файлов трекер показывает только после входа."
 
 _BLOCK_TAGS = frozenset({"p", "div", "li", "ol", "ul", "tr", "table", "h1", "h2", "h3", "h4"})
 _SKIPPED_TAGS = frozenset({"script", "style", "noscript"})
@@ -298,6 +301,13 @@ class _DescriptionParser(HTMLParser):
                 return value
         return None
 
+    @staticmethod
+    def _bold_style(attrs: list[tuple[str, str | None]]) -> bool:
+        for name, value in attrs:
+            if name == "style" and value and "font-weight" in value:
+                return re.search(r"font-weight\s*:\s*(bold|[6-9]00)", value, re.I) is not None
+        return False
+
     def _finish(self) -> None:
         self._close_all()
         self.done = True
@@ -387,8 +397,12 @@ class _DescriptionParser(HTMLParser):
                 self._target().soft_break()
             self._in_var = True
             return
+        if self._tracker == "nnmclub" and tag == "span" and self._bold_style(attrs):
+            classes.add("post-b")
         if self._tracker == "rutor":
             self._rutor_start(tag, attrs, classes)
+        elif self._tracker == "nnmclub":
+            self._nnmclub_start(tag, classes)
         else:
             self._rutracker_start(tag, classes)
         if self._active and not self.done:
@@ -432,6 +446,32 @@ class _DescriptionParser(HTMLParser):
         elif "sp-head" in classes and self._in_section():
             self._push_block("sp-head")
         elif "sp-body" in classes and self._in_section():
+            self._open_sections[-1].in_body = True
+            self._push_block("sp-body")
+        else:
+            self._push_block("div")
+
+    def _nnmclub_start(self, tag: str, classes: set[str]) -> None:
+        if tag != "div":
+            return
+        if not self._active:
+            if "postbody" in classes and not self.found:
+                self.found = True
+                if self._push_block("post_body"):
+                    self._active = True
+            return
+        if "postbody" in classes:
+            self._finish()
+            return
+        if "clear" in classes and not self._in_section():
+            # Below this the post carries the file list's ads and the signature.
+            self._finish()
+            return
+        if "spoiler-wrap" in classes:
+            self._open_section()
+        elif "spoiler-head" in classes and self._in_section():
+            self._push_block("sp-head")
+        elif "spoiler-body" in classes and self._in_section():
             self._open_sections[-1].in_body = True
             self._push_block("sp-body")
         else:
@@ -601,7 +641,7 @@ def _kind_of(label: str) -> str | None:
     low = label.lower()
     if "субтитр" in low or low.startswith("sub"):
         return "subtitles"
-    if low.startswith(("перевод", "озвучк", "дубляж")):
+    if low.startswith(("перевод", "озвучк", "дубляж", "язык озвуч")):
         return "translation"
     if low.startswith(("аудио", "звук", "audio")):
         return "audio"
@@ -794,6 +834,11 @@ def _title_of(parts: list[str], tracker: TrackerName) -> tuple[str, bool]:
             tail = title[len("rutor.info") :].lstrip()
             if tail.startswith("::"):
                 title = tail[2:].lstrip()
+    elif tracker == "nnmclub":
+        if title.lower().endswith("nnm-club"):
+            head = title[: -len("nnm-club")].rstrip()
+            if head.endswith("::"):
+                title = head[:-2].rstrip()
     elif title.lower().endswith("rutracker.org"):
         head = title[: -len("rutracker.org")].rstrip()
         if head.endswith("::"):
@@ -825,8 +870,12 @@ def parse_release_page(markup: str, *, tracker: TrackerName, url: str) -> Releas
     truncated = truncated or cut
 
     sections: list[PageSection] = []
+    guest_only = False
     for raw in parser.sections:
         truncated = truncated or raw.overflow
+        if tracker == "nnmclub" and _NNM_GUEST_ONLY.search(raw.title):
+            guest_only = True
+            continue
         if _DROPPED_SECTIONS.search(raw.title):
             continue
         is_mediainfo = bool(_MEDIAINFO_SECTION.search(raw.title))
@@ -849,6 +898,10 @@ def parse_release_page(markup: str, *, tracker: TrackerName, url: str) -> Releas
         truncated = truncated or cut or title_cut
         sections.append(PageSection(title, body))
 
+    if guest_only:
+        # What the tracker hides from a guest is missing, so the page is not whole.
+        text = f"{text}\n{_NNM_GUEST_NOTE}".strip()
+        truncated = True
     translation, lost_translation = _entries(fields["translation"])
     audio, lost_audio = _entries(fields["audio"])
     subtitles, lost_subtitles = _entries(fields["subtitles"])
@@ -857,6 +910,8 @@ def parse_release_page(markup: str, *, tracker: TrackerName, url: str) -> Releas
 
     if not parser.found or not (text or sections or translation or audio or subtitles):
         if tracker == "rutracker" and any(marker in markup for marker in _NOT_FOUND_MARKERS):
+            raise PageNotFoundError
+        if tracker == "nnmclub" and not parser.found and _NNM_NOT_FOUND in markup:
             raise PageNotFoundError
         raise PageParseError("no description found")
 

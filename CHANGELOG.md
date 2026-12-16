@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /releases/page` reads NNM-Club topics and AniLibria releases.** `tracker` can now be
+  `nnmclub` or `anilibria`. NNM-Club (`nnmclub.to/forum/viewtopic.php?t=N`) is read like
+  RuTracker, from the first post; the file list it hides from guests is reported as missing.
+  AniLibria (`anilibria.tv/release/<alias>.html` or `aniliberty.top/anime/releases/release/<alias>`)
+  is read from its JSON API: the voices and whether the subtitles are burnt in, but not tracks or
+  languages, which AniLibria does not publish.
+
 ## [0.18.0] - 2026-12-15
 
 ### Added

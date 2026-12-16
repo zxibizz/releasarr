@@ -1,0 +1,219 @@
+{
+ "id": 10317,
+ "type": {
+  "value": "TV",
+  "description": "ТВ"
+ },
+ "year": 2026,
+ "name": {
+  "main": "Свадьба светлячков",
+  "english": "Hotaru no Yomeiri",
+  "alternative": null
+ },
+ "alias": "hotaru-no-yomeiri",
+ "season": {
+  "value": "autumn",
+  "description": "Осень"
+ },
+ "fresh_at": "2026-12-14T18:26:11+00:00",
+ "created_at": "2026-08-18T22:49:41+00:00",
+ "updated_at": "2026-12-15T17:52:14+00:00",
+ "is_ongoing": true,
+ "age_rating": {
+  "value": "R16_PLUS",
+  "label": "16+",
+  "is_adult": false,
+  "description": "Для людей, достигших возраста шестнадцати лет (16+)"
+ },
+ "publish_day": {
+  "value": 6,
+  "description": "Суббота"
+ },
+ "description": "Со стороны может показаться, что жизнь Сатоко идёт как по маслу: она юна, красива и родилась в знатной семье. Но всё далеко не так радужно, ведь она смертельно больна, и её дни скоро будут сочтены. Напоследок девушка хочет только удачно выйти замуж, чтобы отец остался доволен.\r\nИ именно в этот момент она становится мишенью таинственного убийцы по имени Шинпэй! Чтобы спастись, Сатоко идёт на отчаянный шаг и предлагает ему… пожениться! Однако её суженый, похоже, воспринимает слова «пока смерть не разлучит нас» слишком серьёзно…",
+ "notification": null,
+ "episodes_total": 12,
+ "is_in_production": true,
+ "is_blocked_by_geo": false,
+ "is_blocked_by_copyrights": false,
+ "is_comments_closed": false,
+ "comments_count": 28,
+ "added_in_users_favorites": 7696,
+ "average_duration_of_episode": null,
+ "added_in_planned_collection": 708,
+ "added_in_watched_collection": 31,
+ "added_in_watching_collection": 1466,
+ "added_in_postponed_collection": 46,
+ "added_in_abandoned_collection": 22,
+ "members": [
+  {
+   "id": "a2f2f399-997d-4069-8299-35cf3a5ee2e5",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "Amikiri"
+  },
+  {
+   "id": "a2f2f3da-f81e-4a98-ba9c-2fcaebf8f337",
+   "role": {
+    "value": "timing",
+    "description": "Работа со звуком"
+   },
+   "nickname": "Den&maru"
+  },
+  {
+   "id": "a2f2f41d-60df-43bc-99b1-d189bd87b74f",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "Ada"
+  },
+  {
+   "id": "a2f2f44b-5f35-499c-a1a1-25723954651c",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "Faraway"
+  },
+  {
+   "id": "a2f2f473-dd10-4316-886e-bdd691b526c3",
+   "role": {
+    "value": "voicing",
+    "description": "Озвучка"
+   },
+   "nickname": "Zozya"
+  },
+  {
+   "id": "a2f2f4b3-e97e-475e-8305-d0632589d19b",
+   "role": {
+    "value": "decorating",
+    "description": "Оформление"
+   },
+   "nickname": "Richelieu"
+  },
+  {
+   "id": "a2f45777-3a91-42c8-93fc-6336791c3dd0",
+   "role": {
+    "value": "hevc",
+    "description": "Кодирование HEVC"
+   },
+   "nickname": "GeeKaZ0iD"
+  }
+ ],
+ "episodes": [
+  {
+   "ordinal": 1,
+   "name": "Нежеланная расплата"
+  },
+  {
+   "ordinal": 2,
+   "name": "Остров Теннё"
+  },
+  {
+   "ordinal": 3,
+   "name": "Бдительная крыса"
+  },
+  {
+   "ordinal": 4,
+   "name": "Я подарю тебе свободу"
+  },
+  {
+   "ordinal": 5,
+   "name": "Боль"
+  },
+  {
+   "ordinal": 6,
+   "name": "Искренние чувства"
+  },
+  {
+   "ordinal": 7,
+   "name": "Демон и его сердце"
+  },
+  {
+   "ordinal": 8,
+   "name": "Телохранитель"
+  },
+  {
+   "ordinal": 9,
+   "name": "Как убить третьего лишнего"
+  },
+  {
+   "ordinal": 10,
+   "name": "Уверенность"
+  }
+ ],
+ "torrents": [
+  {
+   "id": 41163,
+   "hash": "9f0c4bb7b3f4bf9f45b561b0ee9176c024fe4a7e",
+   "size": 15013259263,
+   "type": {
+    "value": "WEB-DL",
+    "description": "WEB-DL"
+   },
+   "label": "Hotaru no Yomeiri - AniLiberty.TOP [WEB-DL 1080p][AVC][1-10]",
+   "codec": {
+    "value": "x264/AVC",
+    "label": "AVC",
+    "description": "x264/AVC",
+    "label_color": null,
+    "label_is_visible": false
+   },
+   "color": {
+    "value": "8bit",
+    "description": "8-bit"
+   },
+   "seeders": 23,
+   "quality": {
+    "value": "1080p",
+    "description": "1080p"
+   },
+   "bitrate": null,
+   "filename": "Hotaru no Yomeiri - AniLiberty.TOP [WEB-DL 1080p][AVC][1-10].torrent",
+   "leechers": 9,
+   "sort_order": 0,
+   "created_at": "2026-10-10T15:45:50+00:00",
+   "updated_at": "2026-12-14T17:54:22+00:00",
+   "is_hardsub": true,
+   "description": "1-10",
+   "completed_times": 1176
+  },
+  {
+   "id": 41182,
+   "hash": "7a051ee2ac9a3898986893b2fad68d56cb0077a6",
+   "size": 2511555378,
+   "type": {
+    "value": "WEB-DL",
+    "description": "WEB-DL"
+   },
+   "label": "Hotaru no Yomeiri - AniLiberty.TOP [WEB-DL 1080p][HEVC][1-10]",
+   "codec": {
+    "value": "x265/HEVC",
+    "label": "HEVC",
+    "description": "x265/HEVC",
+    "label_color": "#FFEB3B",
+    "label_is_visible": true
+   },
+   "color": {
+    "value": "10Bit",
+    "description": "10-bit"
+   },
+   "seeders": 23,
+   "quality": {
+    "value": "1080p",
+    "description": "1080p"
+   },
+   "bitrate": null,
+   "filename": "Hotaru no Yomeiri - AniLiberty.TOP [WEB-DL 1080p][HEVC][1-10].torrent",
+   "leechers": 2,
+   "sort_order": 0,
+   "created_at": "2026-10-11T03:28:51+00:00",
+   "updated_at": "2026-12-15T17:52:14+00:00",
+   "is_hardsub": true,
+   "description": "1-10",
+   "completed_times": 2147
+  }
+ ]
+}
