@@ -25,7 +25,7 @@ from src.infrastructure.release_pages.parser import (
 )
 
 _SPACES = re.compile(r"\s+")
-_INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤﻿\x00-\x08\x0b-\x1f\x7f]")
+_INVISIBLE = re.compile("[\ud800-\udfff​-‏‪-‮⁠-⁤﻿\x00-\x08\x0b-\x1f\x7f]")
 MAX_NAME_CHARS = 150
 MAX_LABEL_CHARS = 200
 MAX_FACT_CHARS = 60
@@ -51,8 +51,15 @@ def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+MAX_NUMBER = 10**13
+
+
 def _int(value: Any) -> int | None:
+    """An integer in a sane range; anything else (a huge or negative one too) is nothing."""
+
     if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if not 0 <= value <= MAX_NUMBER:
         return None
     return value
 

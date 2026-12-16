@@ -391,3 +391,65 @@ async def test_an_anilibria_answer_that_is_not_a_release(response, status) -> No
     result = await _reader(lambda request: response(), []).read(TrackerRef("anilibria", "a"))
     assert result.status is status
     assert result.page is None
+
+
+# --- hostile values ----------------------------------------------------------------
+
+
+def test_anilibria_lone_surrogates_are_dropped_and_the_page_serialises() -> None:
+    from src.schemas.releases import ReleasePageContent
+
+    body = json.dumps(
+        {
+            "name": {"main": "A\ud800b", "english": "\udfffE"},
+            "members": [{"role": {"value": "voicing"}, "nickname": "x\ud800"}],
+            "description": "d\udc00",
+        }
+    ).encode("ascii")
+    page = parse_anilibria_release(body, url="https://aniliberty.top/x")
+    assert page.title == "Ab / E"
+    assert page.translation == ("AniLibria, озвучили: x",)
+    content = ReleasePageContent(
+        tracker=page.tracker,
+        url=page.url,
+        title=page.title,
+        translation=list(page.translation),
+        audio=list(page.audio),
+        subtitles=list(page.subtitles),
+        sections=[],
+        text=page.text,
+        truncated=page.truncated,
+    )
+    content.model_dump_json().encode("utf-8")
+
+
+def test_anilibria_numbers_out_of_range_are_skipped() -> None:
+    data = json.loads(_ani("anilibria_firefly.json"))
+    data["torrents"][0]["size"] = 10**320
+    data["year"] = 10**320
+    data["episodes_total"] = -5
+    page = parse_anilibria_release(json.dumps(data).encode(), url="u")
+    assert page.title == "Свадьба светлячков / Hotaru no Yomeiri"
+    assert "Размер" not in page.sections[0].text
+    assert "из" not in page.text.split("\n")[1]
+    data["torrents"][0]["size"] = -1
+    parse_anilibria_release(json.dumps(data).encode(), url="u")
+
+
+async def test_an_unexpected_error_in_a_parser_is_unparseable(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import src.infrastructure.release_pages.reader as reader_module
+
+    def boom(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise OverflowError("secret page text")
+
+    monkeypatch.setattr(reader_module, "parse_anilibria_release", boom)
+    monkeypatch.setattr(reader_module, "parse_release_page", boom)
+    body = _ani("anilibria_firefly.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return page_response(200, content=body, headers={"content-type": "application/json"})
+
+    for ref in (TrackerRef("anilibria", "a"), TrackerRef("nnmclub", "1")):
+        result = await _reader(handler, []).read(ref)
+        assert result.status is PageStatus.UNPARSEABLE
+        assert result.reason == "OverflowError"

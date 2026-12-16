@@ -72,6 +72,9 @@ class ReleasePageReader:
             return ReleasePageResult(PageStatus.NOT_FOUND, reason="not found")
         except PageParseError as exc:
             return ReleasePageResult(PageStatus.UNPARSEABLE, reason=str(exc))
+        except Exception as exc:  # a stranger's page must not become a 500
+            # Only the type is kept: the message may quote the page.
+            return ReleasePageResult(PageStatus.UNPARSEABLE, reason=type(exc).__name__)
         return ReleasePageResult(PageStatus.READ, page=page)
 
 
