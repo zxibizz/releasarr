@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
+from src.application.interfaces.file_hints import (
+    RequestFileHintRecord,
+    RequestFileHintRepository,
+)
 from src.application.interfaces.releases import (
     FileMappingUpdateData,
     ReleaseFileMapping,
+    ReleaseFileRecord,
     ReleaseRecord,
     ReleaseRepository,
 )
@@ -22,6 +29,7 @@ from src.application.use_cases.releases.exceptions import (
 )
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.use_cases.tasks.enqueue_sync import EnqueueSyncJobUseCase
+from src.application.utility.release_parsing import file_hint_key, is_extra_file, is_video_file
 from src.core.logging import get_logger
 from src.domain.enums import (
     LogComponent,
@@ -44,11 +52,13 @@ class UpdateReleaseFileMappingsUseCase:
         warning_repository: RequestWarningRepository,
         enqueue_sync: EnqueueSyncJobUseCase,
         recompute_state: RecomputeRequestStateUseCase,
+        hint_repository: RequestFileHintRepository | None = None,
     ) -> None:
         self._repository = repository
         self._warning_repository = warning_repository
         self._enqueue_sync = enqueue_sync
         self._recompute_state = recompute_state
+        self._hint_repository = hint_repository
 
     async def execute(self, command: UpdateFileMappingsCommand) -> bool:
         release = await self._repository.get_release(command.release_id)
@@ -89,11 +99,98 @@ class UpdateReleaseFileMappingsUseCase:
         )
 
         self._log_mappings(command, release)
+        await self._remember_hints(command, release)
         await self._clear_regrab_warning(command.release_id)
         await self._queue_export(release)
         await self._settle_requests(release)
 
         return True
+
+    async def _remember_hints(
+        self, command: UpdateFileMappingsCommand, release: ReleaseRecord
+    ) -> None:
+        """Keep what the person decided on the requests, for the release that replaces this.
+
+        A file put on a season and episode is remembered on the request it was put
+        on; one ruled out, on every request of the release. A file handed back to
+        automapping (no mapping, not ruled out) is forgotten, and so is one moved to
+        a movie, which has no episode to remember. A file whose state the save did
+        not change is left as it was, and so is one whose name another video file of
+        the release shares, since the key could not tell them apart.
+        """
+
+        if self._hint_repository is None:
+            return
+
+        try:
+            videos = [file for file in release.files if is_video_file(file.name)]
+            key_by_file = {file.id: file_hint_key(file.name) for file in videos}
+            counts = Counter(key_by_file.values())
+            before = {file.id: file for file in videos}
+
+            keys: set[str] = set()
+            hints: list[RequestFileHintRecord] = []
+            request_ids = set(release.request_ids)
+            for file_command in command.files:
+                file = before.get(file_command.file_id)
+                if file is None or self._unchanged(file_command, file):
+                    continue
+                key = key_by_file[file.id]
+                keys.add(key)
+                if counts[key] > 1:
+                    continue
+                if file_command.ignored:
+                    hints.extend(
+                        RequestFileHintRecord(request_id=request_id, file_key=key, excluded=True)
+                        for request_id in sorted(request_ids)
+                    )
+                elif (
+                    file_command.mapping_type == MediaType.SERIES
+                    and file_command.request_id
+                    and file_command.season is not None
+                    and file_command.episode is not None
+                ):
+                    request_ids.add(file_command.request_id)
+                    hints.append(
+                        RequestFileHintRecord(
+                            request_id=file_command.request_id,
+                            file_key=key,
+                            season=file_command.season,
+                            episode=file_command.episode,
+                        )
+                    )
+
+            if keys:
+                await self._hint_repository.replace(sorted(request_ids), sorted(keys), hints)
+        except Exception as exc:  # pragma: no cover - defensive
+            # The mappings are stored either way; only the next release loses the
+            # memory of them.
+            _logger.opt(exception=exc).warning(
+                "Failed to remember the file mappings for the request",
+                release_id=release.id,
+                error=str(exc),
+            )
+
+    @staticmethod
+    def _unchanged(command: FileMappingCommand, file: ReleaseFileRecord) -> bool:
+        """Whether the command says what the file already says."""
+
+        mapping = file.mapping
+        if command.ignored or file.ignored:
+            return command.ignored == file.ignored
+        if command.mapping_type is None:
+            return mapping is None
+        return mapping is not None and (
+            mapping.mapping_type,
+            mapping.request_id,
+            mapping.season,
+            mapping.episode,
+        ) == (
+            MediaType(command.mapping_type),
+            command.request_id,
+            command.season,
+            command.episode,
+        )
 
     async def _clear_regrab_warning(self, release_id: str) -> None:
         """Drop the re-grab "could not map these files" warning once they are placed.
@@ -127,8 +224,11 @@ class UpdateReleaseFileMappingsUseCase:
             if release is None:
                 return
 
+            # An extra is left without a mapping on purpose, so it is as placed as it gets.
             settled = {
-                file.id for file in release.files if file.mapping is not None or file.ignored
+                file.id
+                for file in release.files
+                if file.mapping is not None or file.ignored or is_extra_file(file.name, file.path)
             }
             if warned - settled:
                 return

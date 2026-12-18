@@ -40,6 +40,7 @@ from src.application.use_cases.releases.torrent_removal import (
     delete_torrent_if_unused,
 )
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
+from src.application.utility.release_parsing import is_extra_file
 from src.application.utility.torrent import parse_torrent
 from src.application.utility.torrent_files import reconcile_release_files
 from src.core.logging import get_logger
@@ -502,9 +503,15 @@ class ReleaseRegrapper:
         # Only a release that gained files nobody could place needs a human; one
         # whose new files mapped, or which gained none, is exactly what a re-grab
         # is supposed to look like.
+        # An extra (a menu, an NCOP) is left unmapped on purpose, so it asks for no one.
+        wanted = [
+            record.id
+            for record in reconciliation.added
+            if not is_extra_file(record.name, record.path)
+        ]
         await self._write_files_unmapped_warning(
             release,
-            file_ids=added_ids if added_ids and not mapped else None,
+            file_ids=wanted if wanted and not mapped else None,
         )
 
     def _unusable_reason(self, indexer: IndexerRecord) -> str | None:

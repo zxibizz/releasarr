@@ -15,11 +15,14 @@ from src.application.interfaces.releases import (
     ReleaseRequestSnapshot,
 )
 from src.application.utility.release_parsing import (
+    file_hint_key,
     in_season_folder,
     is_date_named,
+    is_extra_file,
     is_video_file,
     loose_episode_candidates,
     movie_titles,
+    names_volume,
     natural_sort_key,
     normalize_title,
     parse_air_date,
@@ -40,6 +43,23 @@ class AiredEpisode:
 
 
 AirDates = Mapping[date, Collection[AiredEpisode]]
+
+
+@dataclass(frozen=True, slots=True)
+class FileHint:
+    """What a person decided about a file of a request earlier, found by its key.
+
+    ``request_id`` is the request the file was put on, season and episode the place
+    in it; ``excluded`` is a file that was ruled out instead.
+    """
+
+    request_id: str
+    season: int | None = None
+    episode: int | None = None
+    excluded: bool = False
+
+
+FileHints = Mapping[str, FileHint]
 
 
 @dataclass(slots=True)
@@ -74,6 +94,18 @@ class ReleaseFileMatcher:
     never numbered by counting on from its neighbours, nor do they count on from
     it, on this run or a later one.
 
+    A file in a folder of extras (``Bonus``, ``BD Menu``, ``NCOP``...), or named as
+    one, is not an episode: it gets no season or episode and is left unmapped, as
+    is a ``Vol.N`` not read as an episode number. A movie request may still take it
+    by title when there are no series requests. A mapping a person set stays, and a
+    hint (below) outranks the guess.
+
+    A hint is what a person decided about a file of the request earlier, found by
+    the file's name (``file_hint_key``). A file with no mapping that matches one is
+    put where the person put it, or left out as they left it, before its name is
+    read, so a correction survives the release being replaced. A name that two
+    files of the release share is no key, and gets no hint.
+
     All of that holds only for a date that tells the file apart. One that several
     files of the release carry (the day a pack was put together) says nothing
     about the episode, and those files are read as if it were any other text.
@@ -84,10 +116,14 @@ class ReleaseFileMatcher:
         files: list[ReleaseFileRecord],
         requests: Sequence[ReleaseRequestSnapshot] | None = None,
         air_dates: AirDates | None = None,
+        hints: FileHints | None = None,
     ) -> list[FileMappingUpdateData]:
         """Return mapping updates for every file that can be resolved automatically."""
 
         candidates = tuple(requests or ())
+        requests_by_id = {request.id: request for request in candidates}
+        has_series = any(request.media_type is not MediaType.MOVIE for request in candidates)
+        hint_keys = self._hintable_keys(files) if hints else {}
         by_season = self._index_by_season(candidates)
         sole_season = next(iter(by_season)) if len(by_season) == 1 else None
         movies = [request for request in candidates if request.media_type is MediaType.MOVIE]
@@ -106,6 +142,20 @@ class ReleaseFileMatcher:
             if self._is_movie_file(file):
                 unresolved.append(file)
                 continue
+
+            if file.mapping is None:
+                hinted = self._apply_hint(file, hints or {}, hint_keys, requests_by_id)
+                if hinted is not None:
+                    self._seed_context(context, file, hinted)
+                    updates.append(hinted)
+                    continue
+
+                if is_extra_file(file.name, file.path):
+                    # Never an episode. Only a movie request, with no series to
+                    # prefer, may still claim it by title.
+                    if not has_series:
+                        unresolved.append(file)
+                    continue
 
             resolved = self._resolve(
                 file,
@@ -141,6 +191,7 @@ class ReleaseFileMatcher:
         return any(
             not file.ignored
             and is_video_file(file.name)
+            and not is_extra_file(file.name, file.path)
             and (file.mapping is None or file.mapping.episode is None)
             and not self._has_shared_date(file, shared_dates)
             and is_date_named(file.name, file.path)
@@ -154,7 +205,7 @@ class ReleaseFileMatcher:
         seasons: set[int] = set()
         shared_dates = self._shared_dates(files)
         for file in files:
-            if file.ignored or not is_video_file(file.name):
+            if file.ignored or not is_video_file(file.name) or is_extra_file(file.name, file.path):
                 continue
             keep_dates = self._has_shared_date(file, shared_dates)
             season = parse_episode(file.name, file.path, keep_dates=keep_dates).season
@@ -172,13 +223,78 @@ class ReleaseFileMatcher:
         counts = Counter(
             day
             for file in files
-            if not file.ignored and is_video_file(file.name)
+            if not file.ignored
+            and is_video_file(file.name)
+            and not is_extra_file(file.name, file.path)
             for day in parse_dates(file.name, file.path)
         )
         return frozenset(day for day, count in counts.items() if count > 1)
 
     def _has_shared_date(self, file: ReleaseFileRecord, shared_dates: frozenset[date]) -> bool:
         return not shared_dates.isdisjoint(parse_dates(file.name, file.path))
+
+    @staticmethod
+    def _hintable_keys(files: Sequence[ReleaseFileRecord]) -> dict[str, str]:
+        """Map each file id to its hint key, leaving out names more than one file has.
+
+        Two files that read the same once folders and tags are gone (``S1/01.mkv``
+        and ``S2/01.mkv``) cannot be told apart by it, so a hint for one would land
+        on both.
+        """
+
+        keys = {file.id: file_hint_key(file.name) for file in files if is_video_file(file.name)}
+        counts = Counter(keys.values())
+        return {file_id: key for file_id, key in keys.items() if counts[key] == 1}
+
+    def _apply_hint(
+        self,
+        file: ReleaseFileRecord,
+        hints: FileHints,
+        hint_keys: Mapping[str, str],
+        requests: Mapping[str, ReleaseRequestSnapshot],
+    ) -> FileMappingUpdateData | None:
+        """Put a file where a person once put it, or leave it out as they did."""
+
+        key = hint_keys.get(file.id)
+        hint = hints.get(key) if key is not None else None
+        if hint is None:
+            return None
+
+        if hint.excluded:
+            file.ignored = True
+            return FileMappingUpdateData(file_id=file.id, mapping=None, ignored=True)
+
+        request = requests.get(hint.request_id)
+        if (
+            request is None
+            or request.media_type is MediaType.MOVIE
+            or hint.season is None
+            or hint.episode is None
+        ):
+            return None
+
+        mapping = ReleaseFileMapping(
+            mapping_type=MediaType.SERIES,
+            request_id=request.id,
+            request_title=request.title,
+            season=hint.season,
+            episode=hint.episode,
+        )
+        file.mapping = mapping
+        return FileMappingUpdateData(file_id=file.id, mapping=mapping)
+
+    @staticmethod
+    def _seed_context(
+        context: _Context, file: ReleaseFileRecord, update: FileMappingUpdateData
+    ) -> None:
+        """Let a file placed by a hint number its neighbours, like any mapped one."""
+
+        mapping = update.mapping
+        if mapping is None or mapping.season is None or mapping.episode is None:
+            return
+        directory = os.path.dirname(file.path or file.name)
+        context.seasons[directory] = mapping.season
+        context.episodes[(directory, mapping.season)] = mapping.episode
 
     def _is_movie_file(self, file: ReleaseFileRecord) -> bool:
         """Keep a file someone already declared a movie out of the series pass.
@@ -221,7 +337,7 @@ class ReleaseFileMatcher:
 
         by_directory: dict[str, list[set[int]]] = {}
         for file in files:
-            if not is_video_file(file.name):
+            if not is_video_file(file.name) or is_extra_file(file.name, file.path):
                 continue
             # The numbers of a dated name are never read, so they say nothing
             # about which numbers belong to the title.
@@ -282,11 +398,14 @@ class ReleaseFileMatcher:
         if season is None:
             return None
 
+        # Counting on from the neighbour is for a name that says nothing at all. One
+        # that carries a disc or volume number says it is not the next episode.
         previous = context.episodes.get((directory, season))
+        count_on = previous + 1 if previous is not None and not names_volume(file.name) else None
         episode = self._first_of(
             mapping.episode if mapping else None,
             parsed.episode,
-            previous + 1 if previous is not None else None,
+            count_on,
         )
         if episode is None:
             return None

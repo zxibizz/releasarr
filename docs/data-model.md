@@ -249,6 +249,15 @@ orphan the mapping, not delete the file row, so the release stays inspectable an
 Composite primary key `(release_id, request_id)`, both `CASCADE`. Many-to-many because one
 release can serve several requests — a complete-series pack, or a movie collection.
 
+### `request_file_hints`
+
+What a person decided about a file of a request, so a new release of the request gets it
+again. Composite primary key `(request_id, file_key)`; `request_id` is `CASCADE`. `file_key` is the
+file name without folders, extension and the group's tags, lower-cased (see
+[File mapping](../services/backend/docs/file-mapping.md#hints-what-a-person-decided-survives-a-new-release)).
+`excluded` marks a file ruled out; otherwise `season` and `episode` are both set
+(`ck_request_file_hints_target`). `updated_at` decides between two requests' hints for one key.
+
 ### `request_warnings`
 
 One row per (request, release, code) — a condition worth surfacing on a request but not worth
@@ -507,6 +516,7 @@ one is a four-place change plus a migration.
 | `d7f2b4c8e610` | Add `users.failed_logins_since` |
 | `a4c8e2f6b013` | Add `releases.grabbed_by_user_id`, `releases.torrent_added` and `release_files.mapped_freely` |
 | `b6d1f4a9c027` | Add `releases.keep_existing_files` and `release_files.skip_reason` |
+| `c7e2a9d4b158` | Create `request_file_hints` |
 
 ## The enum migration trap
 

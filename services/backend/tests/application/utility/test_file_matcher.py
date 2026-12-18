@@ -11,7 +11,7 @@ from src.application.interfaces.releases import (
     ReleaseFileRecord,
     ReleaseRequestSnapshot,
 )
-from src.application.utility.file_matcher import AiredEpisode, ReleaseFileMatcher
+from src.application.utility.file_matcher import AiredEpisode, FileHint, ReleaseFileMatcher
 from src.domain.enums import MediaType
 
 
@@ -625,9 +625,7 @@ def test_an_unmatched_dated_file_in_a_season_folder_is_not_taken_for_a_movie(
 
 
 def test_needs_no_air_dates_when_the_number_is_spelled_out() -> None:
-    assert not ReleaseFileMatcher().needs_air_dates(
-        [make_file("a", "Show E05 (12.12.2026).mkv")]
-    )
+    assert not ReleaseFileMatcher().needs_air_dates([make_file("a", "Show E05 (12.12.2026).mkv")])
 
 
 @pytest.mark.parametrize("air_dates", [{}, {SECOND: [aired(3, 40)]}])
@@ -707,3 +705,210 @@ def test_a_dated_movie_in_a_folder_merely_containing_a_season_marker(path: str) 
     ReleaseFileMatcher().autocomplete(files, [make_movie_request("movie", "Film")])
 
     assert placements(files) == [("movie", None, None)]
+
+
+# --- extras and request hints ---------------------------------------------------------
+
+BD_MENU = (
+    "Mayo Chiki/Bonus/BD Menu/"
+    "[Salender-Raws] Mayo Chiki! BD Menu Vol.{n} (BDRip 1920x1080 x264 FLAC).mkv"
+)
+EPISODE = "Mayo Chiki/[Salender-Raws] Mayo Chiki! - {n:02d} (BDRip 1920x1080 x264 FLAC).mkv"
+
+
+def mayo_files() -> list[ReleaseFileRecord]:
+    return [
+        *(make_file(f"menu-{n}", BD_MENU.format(n=n)) for n in range(1, 7)),
+        *(make_file(f"ep-{n}", EPISODE.format(n=n)) for n in range(1, 14)),
+    ]
+
+
+def test_extras_folders_get_no_episodes() -> None:
+    files = mayo_files()
+
+    updates = ReleaseFileMatcher().autocomplete(files, [make_request("req-1", 1)])
+
+    assert {update.file_id for update in updates} == {f"ep-{n}" for n in range(1, 14)}
+    assert [file.mapping for file in files if file.id.startswith("menu-")] == [None] * 6
+    assert [mapping_of(file).episode for file in files if file.id.startswith("ep-")] == list(
+        range(1, 14)
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Show/NCOP.mkv",
+        "Show/NCED1.mkv",
+        "Show/Show - NCED.mkv",
+        "Show/Show - Menu.mkv",
+        "Show/Show - Trailer.mkv",
+        "Show/Show - PV.mkv",
+        "Show/Show - CM.mkv",
+        "Show/Show - Preview.mkv",
+        "Show/Extras/Making of 05.mkv",
+        "Show/Creditless/ED 02.mkv",
+        "Show/Scans/clip.mkv",
+        "Show/Omake/Omake 3.mkv",
+    ],
+)
+def test_extras_next_to_episodes_stay_unmapped(path: str) -> None:
+    extra = make_file("x", path)
+    episodes = [make_file(f"e{n}", f"Show/Show - {n:02d}.mkv") for n in range(1, 4)]
+
+    ReleaseFileMatcher().autocomplete([extra, *episodes], [make_request("req-1", 1)])
+
+    assert extra.mapping is None
+    assert [mapping_of(file).episode for file in episodes] == [1, 2, 3]
+
+
+def test_specials_are_not_extras() -> None:
+    special = make_file("sp", "Show/Specials/Show - S00E01.mkv")
+
+    ReleaseFileMatcher().autocomplete([special], [make_request("req-0", 0)])
+
+    assert mapping_of(special).season == 0
+
+
+def test_a_mapping_set_by_hand_on_an_extra_stands() -> None:
+    mapping = ReleaseFileMapping(MediaType.SERIES, "req-1", "Avatar", 0, 4)
+    extra = make_file("x", "Show/Bonus/NCOP.mkv", mapping=mapping)
+
+    updates = ReleaseFileMatcher().autocomplete([extra], [make_request("req-1", 1)])
+
+    assert mapping_of(extra).episode == 4
+    assert [update for update in updates if update.file_id == "x"] == []
+
+
+def test_extras_do_not_shift_the_numbers_of_the_episodes() -> None:
+    files = [
+        make_file("e1", "Show 2/Show 2 - 01.mkv"),
+        make_file("e2", "Show 2/Show 2 - 02.mkv"),
+        make_file("x", "Show 2/Show 2 - NCOP 2.mkv"),
+    ]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-1", 1)])
+
+    assert [mapping_of(file).episode for file in files[:2]] == [1, 2]
+    assert files[2].mapping is None
+
+
+def test_a_volume_number_is_not_an_episode() -> None:
+    volume = make_file("v", "Show/Show Vol.3.mkv")
+
+    ReleaseFileMatcher().autocomplete([volume], [make_request("req-1", 1)])
+
+    assert volume.mapping is None
+
+
+def test_a_volume_is_not_numbered_by_counting_on() -> None:
+    files = [
+        make_file("e1", "Show/Show - 01.mkv"),
+        make_file("e2", "Show/Show - 02.mkv"),
+        make_file("v", "Show/Show Vol.3.mkv"),
+    ]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-1", 1)])
+
+    assert files[2].mapping is None
+    assert [mapping_of(file).episode for file in files[:2]] == [1, 2]
+
+
+def test_a_name_with_no_number_still_counts_on_from_the_one_before() -> None:
+    files = [make_file("e1", "Show/Show - 01.mkv"), make_file("e2", "Show/Show - Finale.mkv")]
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-1", 1)])
+
+    assert [mapping_of(file).episode for file in files] == [1, 2]
+
+
+def test_an_extra_is_left_to_a_movie_request_when_no_series_is_asked_for() -> None:
+    movie = ReleaseRequestSnapshot(
+        id="mov-1",
+        sonarr_series_id=None,
+        title="The Menu",
+        media_type=MediaType.MOVIE,
+        year=2022,
+    )
+    file = make_file("m", "The Menu (2022)/The.Menu.2022.1080p.mkv")
+
+    ReleaseFileMatcher().autocomplete([file], [movie])
+
+    assert mapping_of(file).request_id == "mov-1"
+
+
+def test_a_hint_puts_a_file_where_a_person_put_it() -> None:
+    file = make_file("a", "Show/[Other-Group] Show - Special Cut (WEB 1080p) [ABCD1234].mkv")
+    hints = {"show - special cut": FileHint(request_id="req-1", season=1, episode=14)}
+
+    updates = ReleaseFileMatcher().autocomplete([file], [make_request("req-1", 1)], hints=hints)
+
+    assert [(u.file_id, u.mapping.episode) for u in updates if u.mapping] == [("a", 14)]
+    assert mapping_of(file).request_id == "req-1"
+
+
+def test_a_hint_overrules_what_the_name_says() -> None:
+    file = make_file("a", "Show/Show - 03.mkv")
+    hints = {"show - 03": FileHint(request_id="req-1", season=1, episode=9)}
+
+    ReleaseFileMatcher().autocomplete([file], [make_request("req-1", 1)], hints=hints)
+
+    assert mapping_of(file).episode == 9
+
+
+def test_a_hint_on_an_extra_places_it() -> None:
+    file = make_file("a", "Show/Bonus/Show - NCOP.mkv")
+    hints = {"show - ncop": FileHint(request_id="req-1", season=0, episode=1)}
+
+    ReleaseFileMatcher().autocomplete([file], [make_request("req-1", 1)], hints=hints)
+
+    assert (mapping_of(file).season, mapping_of(file).episode) == (0, 1)
+
+
+def test_an_exclusion_hint_leaves_the_file_out() -> None:
+    file = make_file("a", "Show/Show - 03.mkv")
+    hints = {"show - 03": FileHint(request_id="req-1", excluded=True)}
+
+    updates = ReleaseFileMatcher().autocomplete([file], [make_request("req-1", 1)], hints=hints)
+
+    assert file.mapping is None
+    assert file.ignored
+    assert [(u.file_id, u.mapping, u.ignored) for u in updates] == [("a", None, True)]
+
+
+def test_a_hint_numbers_the_neighbours_that_count_on() -> None:
+    files = [make_file("a", "Show/Show - Alpha.mkv"), make_file("b", "Show/Show - Omega.mkv")]
+    hints = {"show - alpha": FileHint(request_id="req-1", season=1, episode=5)}
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-1", 1)], hints=hints)
+
+    assert [mapping_of(file).episode for file in files] == [5, 6]
+
+
+def test_a_hint_for_a_request_not_among_the_candidates_is_not_used() -> None:
+    file = make_file("a", "Show/Show - Special.mkv")
+    hints = {"show - special": FileHint(request_id="elsewhere", season=1, episode=5)}
+
+    ReleaseFileMatcher().autocomplete([file], [make_request("req-1", 1)], hints=hints)
+
+    assert file.mapping is None or file.mapping.request_id != "elsewhere"
+    assert file.mapping is None or file.mapping.episode != 5
+
+
+def test_a_hint_never_overrides_an_existing_mapping() -> None:
+    mapping = ReleaseFileMapping(MediaType.SERIES, "req-1", "Avatar", 1, 2)
+    file = make_file("a", "Show/Show - 03.mkv", mapping=mapping)
+    hints = {"show - 03": FileHint(request_id="req-1", season=1, episode=9)}
+
+    ReleaseFileMatcher().autocomplete([file], [make_request("req-1", 1)], hints=hints)
+
+    assert mapping_of(file).episode == 2
+
+
+def test_a_name_two_files_share_gets_no_hint() -> None:
+    files = [make_file("a", "Show/S1/01.mkv"), make_file("b", "Show/S2/01.mkv")]
+    hints = {"01": FileHint(request_id="req-1", season=1, episode=9)}
+
+    ReleaseFileMatcher().autocomplete(files, [make_request("req-1", 1)], hints=hints)
+
+    assert all(file.mapping is None or file.mapping.episode != 9 for file in files)

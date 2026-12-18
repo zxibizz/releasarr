@@ -7,6 +7,7 @@ from datetime import date
 
 from loguru._logger import Logger
 
+from src.application.interfaces.file_hints import RequestFileHintRepository
 from src.application.interfaces.media_requests import MediaRequestRecord, MediaRequestRepository
 from src.application.interfaces.releases import (
     FileMappingUpdateData,
@@ -17,7 +18,11 @@ from src.application.interfaces.releases import (
 from src.application.interfaces.sonarr import SonarrService
 from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.releases.mapping_rights import GrabberScopes
-from src.application.utility.file_matcher import AiredEpisode, ReleaseFileMatcher
+from src.application.utility.file_matcher import (
+    AiredEpisode,
+    FileHint,
+    ReleaseFileMatcher,
+)
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaType
 
@@ -39,12 +44,14 @@ class ReleaseAutoMapper:
         grabber_scopes: GrabberScopes,
         sonarr: SonarrService | None = None,
         logger: Logger | None = None,
+        hint_repository: RequestFileHintRepository | None = None,
     ) -> None:
         self._repository = repository
         self._file_matcher = file_matcher
         self._request_repository = request_repository
         self._grabber_scopes = grabber_scopes
         self._sonarr = sonarr
+        self._hint_repository = hint_repository
         self._logger = logger or get_logger(LogComponent.USECASE_AUTO_MAPPING)
 
     async def apply(self, release: ReleaseRecord) -> list[ReleaseRequestSnapshot]:
@@ -126,15 +133,16 @@ class ReleaseAutoMapper:
 
         candidates = await self.candidate_requests(release)
         air_dates = await self._air_dates(release, candidates)
+        hints = await self._hints(release)
         if not scope.is_restricted:
-            updates = self._file_matcher.autocomplete(release.files, candidates, air_dates)
+            updates = self._file_matcher.autocomplete(release.files, candidates, air_dates, hints)
             return updates, candidates
 
         # Matched against every candidate and only then stripped of the others':
         # with theirs left out, a file that is theirs is the only one left for
         # the caller's season or movie, and is taken for it.
         before = {file.id: file.mapping for file in release.files}
-        updates = self._file_matcher.autocomplete(release.files, candidates, air_dates)
+        updates = self._file_matcher.autocomplete(release.files, candidates, air_dates, hints)
         owners = {request.id: request.owner_user_id for request in candidates}
         kept: list[FileMappingUpdateData] = []
         for update in updates:
@@ -150,6 +158,37 @@ class ReleaseAutoMapper:
                 continue
             kept.append(update)
         return kept, candidates
+
+    async def _hints(self, release: ReleaseRecord) -> dict[str, FileHint]:
+        """What people decided about files of the release's own requests, by file key.
+
+        Only the requests the release belongs to are read: a hint puts a file on the
+        request it was stored for, and that is not one to reach for from a request
+        the release was never linked to. Should the lookup fail, the files are
+        matched by name alone. Where several requests hold a hint for one key, the
+        newest wins.
+        """
+
+        if self._hint_repository is None or not release.request_ids:
+            return {}
+        try:
+            records = await self._hint_repository.list_for_requests(release.request_ids)
+        except Exception as error:
+            self._logger.warning(
+                f"Could not read file hints: {error}",
+                release_id=release.id,
+                release_name=release.name,
+            )
+            return {}
+        return {
+            record.file_key: FileHint(
+                request_id=record.request_id,
+                season=record.season,
+                episode=record.episode,
+                excluded=record.excluded,
+            )
+            for record in records
+        }
 
     async def _air_dates(
         self,

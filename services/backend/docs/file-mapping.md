@@ -207,6 +207,69 @@ Title matches must be complete, so `Iron Man 2` does not claim `Iron Man`'s file
 `tests/application/utility/test_file_matcher.py` covers 20-odd of these, including
 `Ocean's 8` not being read as season 8.
 
+## Extras are not episodes
+
+A video file whose path has a folder named after an extra, or whose name carries an extra's word,
+gets no season and no episode from the matcher (`is_extra_file` in `release_parsing.py`). Words
+are whole words in any case, so `Extras` and `BD Menu` match and `Extra Ordinary` does too:
+
+- **Folder words:** `bonus`, `bonuses`, `extra`, `extras`, `menu` (so `BD Menu`, `DVD Menu`), `nc`,
+  `ncop`, `nced`, `creditless`, `trailers`, `pv`, `cm`, `featurettes`, `interviews`, `scans`, `omake`.
+- **File name words:** `NCOP`, `NCED`, `Menu`, `Trailer`, `PV`, `CM`, `Preview`.
+- `Specials` and `SP` are not on the list: a special can be season 0.
+
+An extra is not marked in the database: it is simply left without a mapping, which is also what
+keeps it out of the import (the export takes mapped files only). Nothing is asked of a person
+for it either: the re-grab warning `regrab_files_unmapped` does not name an extra, and an extra
+counts as placed when a save checks whether that warning is answered. The `ignored` flag stays a
+human's decision and is not set for it. It also takes no part in the season, shared-date and
+title-number reads, so a `NCOP 2` next to `Show 2 - 01` does not change the episode numbers.
+
+A movie request may still take it by title, but only when the release has no series request, so
+`The Menu (2022)` is not lost to its own name. A mapping a person set on an extra stands, as any
+other.
+
+`Vol.N` / `Volume N` is not a loose episode number (it is a disc, as in `BD Menu Vol.1`), and a
+name carrying one is not numbered by the "previous file plus one" fallback either.
+
+## Hints: what a person decided survives a new release
+
+A person's edit is kept on the request, not only on the release file. A replaced release (another
+grab, a re-search, the bot's nightly search) has new file rows, and the correction would be lost
+with the old ones. `request_file_hints` (migration `c7e2a9d4b158`) holds one row per
+`(request_id, file_key)`: the season and episode the file was put on, or `excluded` for a file ruled out.
+Deleting a request deletes its hints (`ON DELETE CASCADE`).
+
+**The key** (`file_hint_key`): the file name without folders and extension, lower-cased, `_` read as
+a space and whitespace collapsed, with the tags a group puts on the ends taken off: a leading
+`[Group]`, and trailing `[CRC32]`, `[tag]` or `(BDRip 1080p ...)` groups (repeatedly). A bracket or
+parenthesis holding just a number of up to four digits stays, because `Show - [05]` is the episode.
+So `Bonus/BD Menu/[Salender-Raws] Mayo Chiki! BD Menu Vol.1 (BDRip ...).mkv` is
+`mayo chiki! bd menu vol.1`, and the same episode from another group or encode has the same key.
+
+**Writing** (`UpdateReleaseFileMappingsUseCase._remember_hints`, after the save succeeded): for each
+file the save *changed* (a file the command leaves as it was writes nothing):
+
+- put on a series season and episode: the hint is stored on the request it was put on;
+- ruled out (`ignored`): an `excluded` hint on every request of the release;
+- handed back to automapping (no mapping, not ruled out), or moved to a movie: the hint of the key
+  is deleted, on the release's requests.
+
+A new edit of the same key replaces the old hint. Only video files are remembered, and not a file
+whose key another video file of the same release has as well (`S1/01.mkv`, `S2/01.mkv`): the key
+could not tell them apart, so it is skipped on writing and on reading. A failure to write is
+logged and does not fail the save. The edit comes in through the same route as before, so a person
+cannot leave a hint on a request they could not map the file to by hand.
+
+**Reading** (`ReleaseAutoMapper._hints`, passed to `autocomplete(hints=...)`): the hints of the
+requests the release is linked to, the newest winning per key. For a file with no mapping,
+after the existing mapping and before its name is parsed, a hint with the same key puts it on that
+season and episode of that request (when the request is among the candidates and is not a movie) or
+leaves it out (`ignored`). A hint outranks the extras rule and the name. It works for any new
+release of the request and, on a re-grab, for the files it added. It never overrides a mapping
+already on the file, and a hint of another request is not read, so a pack's other seasons are
+left to the name.
+
 ## What survives a re-run
 
 Because the matcher runs at grab, on every suggestion request, and again at export:

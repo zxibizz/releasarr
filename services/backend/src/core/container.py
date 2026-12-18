@@ -131,6 +131,7 @@ from src.infrastructure.auth import (
     SqlAlchemyRefreshTokenRepository,
     SqlAlchemyServiceApiKeyRepository,
 )
+from src.infrastructure.file_hints import SqlAlchemyRequestFileHintRepository
 from src.infrastructure.logs import LogFileReader
 from src.infrastructure.media_requests import SqlAlchemyMediaRequestRepository
 from src.infrastructure.prowlarr import ProwlarrIndexerDirectory, ProwlarrReleaseSearchService
@@ -174,6 +175,10 @@ class RepositoryContainer:
     @cached_property
     def releases(self) -> SqlAlchemyReleaseRepository:
         return SqlAlchemyReleaseRepository(db=self._container.db_manager)
+
+    @cached_property
+    def file_hints(self) -> SqlAlchemyRequestFileHintRepository:
+        return SqlAlchemyRequestFileHintRepository(db=self._container.db_manager)
 
     @cached_property
     def request_warnings(self) -> SqlAlchemyRequestWarningRepository:
@@ -753,6 +758,7 @@ class ReleaseUseCases:
             warning_repository=self._container.repositories.request_warnings,
             enqueue_sync=self._container.use_cases.tasks.enqueue_sync,
             recompute_state=self._container.use_cases.media_requests.recompute_state,
+            hint_repository=self._container.repositories.file_hints,
         )
 
     @cached_property
@@ -821,6 +827,7 @@ class ReleaseUseCases:
             request_repository=self._container.repositories.media_requests,
             grabber_scopes=self.grabber_scopes,
             sonarr=self._container.services.sonarr,
+            hint_repository=self._container.repositories.file_hints,
         )
 
     @cached_property

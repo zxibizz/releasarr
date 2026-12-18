@@ -72,6 +72,47 @@ _LOOSE_EPISODE_PATTERN = re.compile(
     r"(?:(?<=^)|(?<=[\s._\-\[\(]))(?P<episode>\d{1,3})(?=[\s._\-\]\)]|$)"
 )
 
+# ``Vol.3``, ``Volume 2``: the number of a disc or a volume, not of an episode. A BD's
+# menu clips are ``... BD Menu Vol.1`` to ``Vol.6``, and read as bare numbers they
+# would become episodes one to six.
+_VOLUME = r"vol(?:ume)?s?[\s._-]*\d{1,3}"
+
+_VOLUME_PATTERN = re.compile(rf"(?<![a-z0-9]){_VOLUME}(?![a-z0-9])", re.I)
+
+# Folders that hold what is not an episode: bonus material, menus, creditless
+# openings and endings, promos. A word of a folder name counts, in any case.
+_EXTRA_FOLDER_WORDS = frozenset(
+    {
+        "bonus",
+        "bonuses",
+        "extra",
+        "extras",
+        "menu",
+        "nc",
+        "ncop",
+        "nced",
+        "creditless",
+        "trailers",
+        "pv",
+        "cm",
+        "featurettes",
+        "interviews",
+        "scans",
+        "omake",
+    }
+)
+
+# Words that make a file an extra when they stand alone in its name.
+_EXTRA_FILE_WORDS = frozenset({"ncop", "nced", "menu", "trailer", "pv", "cm", "preview"})
+
+_WORD_PATTERN = re.compile(r"[^\W_]+")
+
+# A bracketed tag at the very start or end of a name, ``[Group]``, ``[ABCD1234]`` or
+# ``(BDRip 1920x1080)``, but not a bare number, which may be the episode.
+_LEADING_TAG_PATTERN = re.compile(r"^\s*\[(?P<tag>[^\]]*)\]\s*")
+_TRAILING_TAG_PATTERN = re.compile(r"\s*(?:\[(?P<square>[^\]]*)\]|\((?P<round>[^)]*)\))\s*$")
+_BARE_NUMBER_PATTERN = re.compile(r"\d{1,4}")
+
 # Quality/codec/audio/source tokens that follow the title in a release name.
 _RELEASE_TAGS = (
     r"\d{3,4}[pi]"
@@ -91,7 +132,7 @@ _TAG_PATTERN = re.compile(rf"(?<![a-z0-9])(?:{_RELEASE_TAGS})(?![a-z0-9])", re.I
 
 # Everything above plus years, which would otherwise read as loose episode numbers.
 _JUNK_PATTERN = re.compile(
-    rf"(?<![a-z0-9])(?:{_RELEASE_TAGS}|(?:19|20)\d{{2}})(?![a-z0-9])",
+    rf"(?<![a-z0-9])(?:{_RELEASE_TAGS}|(?:19|20)\d{{2}}|{_VOLUME})(?![a-z0-9])",
     re.I,
 )
 
@@ -120,6 +161,58 @@ def is_video_file(name: str) -> bool:
     """Return True when the file extension looks like playable video."""
 
     return os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS
+
+
+def is_extra_file(name: str, path: str | None = None) -> bool:
+    """Whether a file is bonus material rather than an episode.
+
+    A folder of the path named after one of the usual extras (``Bonus``,
+    ``BD Menu``, ``NCOP``, ``Trailers``...), or a name carrying ``NCOP``, ``NCED``,
+    ``Menu``, ``Trailer``, ``PV``, ``CM`` or ``Preview`` as a word of its own. A
+    ``Specials`` folder is not one: those can be season 0.
+    """
+
+    segments = _segments(path or name)
+    for directory in segments[:-1]:
+        if any(word in _EXTRA_FOLDER_WORDS for word in _words(directory)):
+            return True
+    stem = os.path.splitext(segments[-1] if segments else name)[0]
+    return any(word in _EXTRA_FILE_WORDS for word in _words(stem))
+
+
+def names_volume(name: str) -> bool:
+    """Whether a name carries a ``Vol.N``, which numbers a disc and not an episode."""
+
+    return _VOLUME_PATTERN.search(os.path.splitext(name)[0]) is not None
+
+
+def file_hint_key(name: str) -> str:
+    """The key a person's decision about a file is remembered by.
+
+    The file name without its folders and extension, lower-cased, with the tags a
+    release group puts around it taken off: a leading ``[Group]`` and trailing
+    ``[CRC32]`` or ``(BDRip ...)`` groups. A bracket holding only a short number
+    stays, since ``Show - [01]`` says which episode it is. The same episode from
+    another group or in another encode therefore has the same key.
+    """
+
+    base = os.path.basename(name.replace("\\", "/"))
+    stem = os.path.splitext(base)[0]
+    stripped = True
+    while stripped:
+        stripped = False
+        leading = _LEADING_TAG_PATTERN.match(stem)
+        if leading and not _BARE_NUMBER_PATTERN.fullmatch(leading.group("tag").strip()):
+            stem = stem[leading.end() :]
+            stripped = True
+        trailing = _TRAILING_TAG_PATTERN.search(stem)
+        if trailing:
+            tag = (trailing.group("square") or trailing.group("round") or "").strip()
+            if not _BARE_NUMBER_PATTERN.fullmatch(tag):
+                stem = stem[: trailing.start()]
+                stripped = True
+    key = " ".join(stem.replace("_", " ").lower().split())
+    return (key or base.lower())[:512]
 
 
 def normalize_title(value: str) -> str:
@@ -297,6 +390,10 @@ def parse_seasons(path: str) -> set[int]:
     return {season for season in seasons if 0 <= season <= MAX_SEASON}
 
 
+def _words(text: str) -> list[str]:
+    return [word.lower() for word in _WORD_PATTERN.findall(text)]
+
+
 def _segments(path: str | None) -> list[str]:
     if not path:
         return []
@@ -417,11 +514,14 @@ def _validated(season: int | None, episode: int | None) -> ParsedEpisode:
 __all__ = [
     "VIDEO_EXTENSIONS",
     "ParsedEpisode",
+    "file_hint_key",
     "in_season_folder",
     "is_date_named",
+    "is_extra_file",
     "is_video_file",
     "loose_episode_candidates",
     "movie_titles",
+    "names_volume",
     "natural_sort_key",
     "normalize_title",
     "parse_air_date",

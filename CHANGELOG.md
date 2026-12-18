@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A hand-made mapping now outlives the release.** A person's edit of a file (put on a season and
+  episode, or ruled out) is remembered on the request, by the file name without folders, extension
+  and the group's tags. A new release of the same request, whether from a replacement, another grab
+  or the bot's search, puts a file with that name where it was put, or leaves it out, before
+  reading its name. Handing a file back to automapping forgets it. New table `request_file_hints`
+  (migration `c7e2a9d4b158`).
+
+### Fixed
+
+- **Extras are no longer numbered as episodes.** A video file in a folder such as `Bonus`, `BD Menu`,
+  `Extras`, `NCOP`, `Trailers` or named `NCOP`, `NCED`, `Menu`, `Trailer`, `PV`, `CM`, `Preview` gets
+  no season or episode from automapping, and is not listed among the files a re-grab could not
+  map. `Vol.N` is no longer read as an episode number, nor counted on from the previous file.
+  Mappings set by hand are untouched.
+
 ## [0.19.0] - 2026-12-16
 
 ### Added

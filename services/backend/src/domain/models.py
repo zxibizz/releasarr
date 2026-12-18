@@ -366,6 +366,43 @@ class ReleaseFile(Base):
     mapped_request: Mapped[MediaRequest | None] = relationship("MediaRequest", lazy="selectin")
 
 
+class RequestFileHint(Base):
+    """What a person decided about a file of a request, kept for the next release.
+
+    A release is replaced by a new one (another grab, a re-search) and its files
+    are new rows, so a correction stored on the file would be lost with it. This is
+    stored against the request instead, keyed by the file name without its folders
+    or release tags (``file_hint_key``): the same file turning up again gets the
+    same season and episode, or stays out, without being asked.
+    """
+
+    __tablename__ = "request_file_hints"
+    __table_args__ = (
+        CheckConstraint(
+            "excluded OR (season IS NOT NULL AND episode IS NOT NULL)",
+            name="ck_request_file_hints_target",
+        ),
+    )
+
+    request_id: Mapped[str] = mapped_column(
+        ForeignKey("media_requests.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    file_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    # True for a file a person ruled out; season and episode are then empty.
+    excluded: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+    season: Mapped[int | None] = mapped_column(Integer)
+    episode: Mapped[int | None] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
 class RequestWarning(Base):
     """A condition worth surfacing on a request but not worth blocking on.
 
