@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 
@@ -15,10 +15,11 @@ from src.application.interfaces.releases import (
     ReleaseRequestSnapshot,
 )
 from src.application.utility.release_parsing import (
+    extra_file_checker,
     file_hint_key,
     in_season_folder,
     is_date_named,
-    is_extra_file,
+    is_hintable_key,
     is_video_file,
     loose_episode_candidates,
     movie_titles,
@@ -29,6 +30,7 @@ from src.application.utility.release_parsing import (
     parse_dates,
     parse_episode,
     parse_year,
+    path_seasons,
 )
 from src.domain.enums import MediaType
 
@@ -97,14 +99,18 @@ class ReleaseFileMatcher:
     A file in a folder of extras (``Bonus``, ``BD Menu``, ``NCOP``...), or named as
     one, is not an episode: it gets no season or episode and is left unmapped, as
     is a ``Vol.N`` not read as an episode number. A movie request may still take it
-    by title when there are no series requests. A mapping a person set stays, and a
-    hint (below) outranks the guess.
+    by title when there are no series requests. The folder the whole torrent sits in,
+    a word of a title of the requests, and a name spelling out ``S01E02`` do not make
+    a file an extra. A mapping a person set stays, and a hint (below) outranks the
+    guess.
 
     A hint is what a person decided about a file of the request earlier, found by
     the file's name (``file_hint_key``). A file with no mapping that matches one is
     put where the person put it, or left out as they left it, before its name is
     read, so a correction survives the release being replaced. A name that two
-    files of the release share is no key, and gets no hint.
+    files of the release share is no key, and gets no hint, nor does a name with no
+    letter in it (``05``). A hint puts a file on a season only when the file's path
+    names no other season.
 
     All of that holds only for a date that tells the file apart. One that several
     files of the release carry (the day a pack was put together) says nothing
@@ -127,8 +133,11 @@ class ReleaseFileMatcher:
         by_season = self._index_by_season(candidates)
         sole_season = next(iter(by_season)) if len(by_season) == 1 else None
         movies = [request for request in candidates if request.media_type is MediaType.MOVIE]
-        context = _Context(seasons={}, episodes={}, shared_dates=self._shared_dates(files))
-        title_numbers = self._title_numbers(files, context.shared_dates)
+        is_extra = self._extra_checker(files, candidates)
+        context = _Context(
+            seasons={}, episodes={}, shared_dates=self._shared_dates(files, is_extra)
+        )
+        title_numbers = self._title_numbers(files, context.shared_dates, is_extra)
         updates: list[FileMappingUpdateData] = []
         unresolved: list[ReleaseFileRecord] = []
 
@@ -150,7 +159,7 @@ class ReleaseFileMatcher:
                     updates.append(hinted)
                     continue
 
-                if is_extra_file(file.name, file.path):
+                if is_extra(file.name, file.path):
                     # Never an episode. Only a movie request, with no series to
                     # prefer, may still claim it by title.
                     if not has_series:
@@ -184,14 +193,19 @@ class ReleaseFileMatcher:
 
         return updates
 
-    def needs_air_dates(self, files: Sequence[ReleaseFileRecord]) -> bool:
+    def needs_air_dates(
+        self,
+        files: Sequence[ReleaseFileRecord],
+        requests: Sequence[ReleaseRequestSnapshot] | None = None,
+    ) -> bool:
         """Whether any file still without an episode can only be matched by date."""
 
-        shared_dates = self._shared_dates(files)
+        is_extra = self._extra_checker(files, requests or ())
+        shared_dates = self._shared_dates(files, is_extra)
         return any(
             not file.ignored
             and is_video_file(file.name)
-            and not is_extra_file(file.name, file.path)
+            and not is_extra(file.name, file.path)
             and (file.mapping is None or file.mapping.episode is None)
             and not self._has_shared_date(file, shared_dates)
             and is_date_named(file.name, file.path)
@@ -199,13 +213,18 @@ class ReleaseFileMatcher:
             for file in files
         )
 
-    def seasons_in(self, files: Sequence[ReleaseFileRecord]) -> set[int]:
+    def seasons_in(
+        self,
+        files: Sequence[ReleaseFileRecord],
+        requests: Sequence[ReleaseRequestSnapshot] | None = None,
+    ) -> set[int]:
         """Return the season numbers detectable from a release's video files."""
 
         seasons: set[int] = set()
-        shared_dates = self._shared_dates(files)
+        is_extra = self._extra_checker(files, requests or ())
+        shared_dates = self._shared_dates(files, is_extra)
         for file in files:
-            if file.ignored or not is_video_file(file.name) or is_extra_file(file.name, file.path):
+            if file.ignored or not is_video_file(file.name) or is_extra(file.name, file.path):
                 continue
             keep_dates = self._has_shared_date(file, shared_dates)
             season = parse_episode(file.name, file.path, keep_dates=keep_dates).season
@@ -213,7 +232,23 @@ class ReleaseFileMatcher:
                 seasons.add(season)
         return seasons
 
-    def _shared_dates(self, files: Sequence[ReleaseFileRecord]) -> frozenset[date]:
+    @staticmethod
+    def _extra_checker(
+        files: Sequence[ReleaseFileRecord],
+        requests: Sequence[ReleaseRequestSnapshot],
+    ) -> Callable[[str, str | None], bool]:
+        """``is_extra_file`` for this release: its root folder and the titles of its requests."""
+
+        titles = [
+            title for request in requests for title in (request.title, *request.alternate_titles)
+        ]
+        return extra_file_checker([file.path or file.name for file in files], titles)
+
+    def _shared_dates(
+        self,
+        files: Sequence[ReleaseFileRecord],
+        is_extra: Callable[[str, str | None], bool],
+    ) -> frozenset[date]:
         """Dates carried by two or more video files of the release.
 
         Counted whatever the files are mapped to: the matcher writes mappings
@@ -223,9 +258,7 @@ class ReleaseFileMatcher:
         counts = Counter(
             day
             for file in files
-            if not file.ignored
-            and is_video_file(file.name)
-            and not is_extra_file(file.name, file.path)
+            if not file.ignored and is_video_file(file.name) and not is_extra(file.name, file.path)
             for day in parse_dates(file.name, file.path)
         )
         return frozenset(day for day, count in counts.items() if count > 1)
@@ -244,7 +277,11 @@ class ReleaseFileMatcher:
 
         keys = {file.id: file_hint_key(file.name) for file in files if is_video_file(file.name)}
         counts = Counter(keys.values())
-        return {file_id: key for file_id, key in keys.items() if counts[key] == 1}
+        return {
+            file_id: key
+            for file_id, key in keys.items()
+            if counts[key] == 1 and is_hintable_key(key)
+        }
 
     def _apply_hint(
         self,
@@ -270,7 +307,10 @@ class ReleaseFileMatcher:
             or request.media_type is MediaType.MOVIE
             or hint.season is None
             or hint.episode is None
+            or path_seasons(file.name, file.path) - {hint.season}
         ):
+            # A path that names another season than the hint's is that season's
+            # file, not the one the person put on this.
             return None
 
         mapping = ReleaseFileMapping(
@@ -326,6 +366,7 @@ class ReleaseFileMatcher:
         self,
         files: Sequence[ReleaseFileRecord],
         shared_dates: frozenset[date],
+        is_extra: Callable[[str, str | None], bool],
     ) -> dict[str, frozenset[int]]:
         """Numbers every video file in a folder repeats, keyed by that folder.
 
@@ -337,7 +378,7 @@ class ReleaseFileMatcher:
 
         by_directory: dict[str, list[set[int]]] = {}
         for file in files:
-            if not is_video_file(file.name) or is_extra_file(file.name, file.path):
+            if not is_video_file(file.name) or is_extra(file.name, file.path):
                 continue
             # The numbers of a dated name are never read, so they say nothing
             # about which numbers belong to the title.

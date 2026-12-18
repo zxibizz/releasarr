@@ -29,7 +29,12 @@ from src.application.use_cases.releases.exceptions import (
 )
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.application.use_cases.tasks.enqueue_sync import EnqueueSyncJobUseCase
-from src.application.utility.release_parsing import file_hint_key, is_extra_file, is_video_file
+from src.application.utility.release_parsing import (
+    extra_file_checker,
+    file_hint_key,
+    is_hintable_key,
+    is_video_file,
+)
 from src.core.logging import get_logger
 from src.domain.enums import (
     LogComponent,
@@ -124,7 +129,10 @@ class UpdateReleaseFileMappingsUseCase:
 
         try:
             videos = [file for file in release.files if is_video_file(file.name)]
-            key_by_file = {file.id: file_hint_key(file.name) for file in videos}
+            # A key with no letter (``05``) is the same in every season and show.
+            key_by_file = {
+                file.id: key for file in videos if is_hintable_key(key := file_hint_key(file.name))
+            }
             counts = Counter(key_by_file.values())
             before = {file.id: file for file in videos}
 
@@ -133,7 +141,11 @@ class UpdateReleaseFileMappingsUseCase:
             request_ids = set(release.request_ids)
             for file_command in command.files:
                 file = before.get(file_command.file_id)
-                if file is None or self._unchanged(file_command, file):
+                if (
+                    file is None
+                    or file.id not in key_by_file
+                    or self._unchanged(file_command, file)
+                ):
                     continue
                 key = key_by_file[file.id]
                 keys.add(key)
@@ -225,10 +237,14 @@ class UpdateReleaseFileMappingsUseCase:
                 return
 
             # An extra is left without a mapping on purpose, so it is as placed as it gets.
+            is_extra = extra_file_checker(
+                [file.path or file.name for file in release.files],
+                [t for r in release.requests for t in (r.title, *r.alternate_titles)],
+            )
             settled = {
                 file.id
                 for file in release.files
-                if file.mapping is not None or file.ignored or is_extra_file(file.name, file.path)
+                if file.mapping is not None or file.ignored or is_extra(file.name, file.path)
             }
             if warned - settled:
                 return

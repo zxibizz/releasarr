@@ -225,3 +225,23 @@ async def test_a_name_shared_by_two_files_is_not_remembered() -> None:
     await save(hints, repository, "rel-1", series_command("rel-1-0", 7))
 
     assert hints.rows == {}
+
+
+async def test_a_name_with_no_letter_is_not_remembered() -> None:
+    hints = InMemoryHints()
+    release = release_of("rel-1", ["05.mkv", "Show - Alpha.mkv"])
+    repository = FreshReadRepository({"rel-1": release})
+
+    await save(hints, repository, "rel-1", series_command("rel-1-0", 7))
+
+    assert hints.rows == {}
+
+
+async def test_an_ova_is_remembered_apart_from_the_plain_episode() -> None:
+    hints = InMemoryHints()
+    release = release_of("rel-1", ["Show - 05 (OVA).mkv", "Show - Alpha.mkv"])
+    repository = FreshReadRepository({"rel-1": release})
+
+    await save(hints, repository, "rel-1", series_command("rel-1-0", 7))
+
+    assert [key for _, key in hints.rows] == ["show - 05 (ova)"]

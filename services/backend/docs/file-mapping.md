@@ -211,7 +211,21 @@ Title matches must be complete, so `Iron Man 2` does not claim `Iron Man`'s file
 
 A video file whose path has a folder named after an extra, or whose name carries an extra's word,
 gets no season and no episode from the matcher (`is_extra_file` in `release_parsing.py`). Words
-are whole words in any case, so `Extras` and `BD Menu` match and `Extra Ordinary` does too:
+are whole words in any case, so `Extras` and `BD Menu` match. Three things keep an ordinary file
+from being taken for one:
+
+- **The torrent's root folder is not checked.** When every file of the release sits under one
+  first folder (`release_root`), that folder is named after the release (`Extra.Ordinary.S01.1080p/`,
+  `Show Extras Collection/`) and is skipped; only the folders inside it count. A lone file or files
+  with no common folder have no root.
+- **A word of the request's title is the title's.** A word of the *file name* (not of a folder) that
+  is also a whole word of the title of a request of the release, or of one of its alternate titles,
+  is not an extra word: `The Menu (2022)/The.Menu.2022.1080p.mkv`, `Trailer Park Boys - S01E01.mkv`,
+  `Show PV 01.mkv` for a request titled `Show PV`. Compared by words, ignoring case.
+- **An explicit episode marker wins over the name's words.** A name with `S01E02`, `Season 1 Episode 2`
+  or `1x02` is an episode whatever else it says. Folders of extras still apply to it.
+
+The words:
 
 - **Folder words:** `bonus`, `bonuses`, `extra`, `extras`, `menu` (so `BD Menu`, `DVD Menu`), `nc`,
   `ncop`, `nced`, `creditless`, `trailers`, `pv`, `cm`, `featurettes`, `interviews`, `scans`, `omake`.
@@ -241,11 +255,18 @@ with the old ones. `request_file_hints` (migration `c7e2a9d4b158`) holds one row
 Deleting a request deletes its hints (`ON DELETE CASCADE`).
 
 **The key** (`file_hint_key`): the file name without folders and extension, lower-cased, `_` read as
-a space and whitespace collapsed, with the tags a group puts on the ends taken off: a leading
-`[Group]`, and trailing `[CRC32]`, `[tag]` or `(BDRip 1080p ...)` groups (repeatedly). A bracket or
-parenthesis holding just a number of up to four digits stays, because `Show - [05]` is the episode.
+a space and whitespace collapsed, with the tags a group puts on the ends taken off, repeatedly: a
+leading `[Group]`, and a trailing `[` `]` or `(` `)` that is a CRC32 (8 hex digits) or holds only
+technical tokens (resolution `1080p`, `1920x1080`; source `BD`, `BDRip`, `WEB`, `WEB-DL`, `DVD`;
+codec `x264`, `x265`, `HEVC`, `AVC`, `Hi10P`, `10bit`; audio `FLAC`, `AAC`, `AC3`, ...; several of
+them separated by spaces or commas). Any other bracket stays in the key: `(OVA)`, `(Extended)` and
+`(TV)` say which cut it is, so `Show - 05 (OVA)` and `Show - 05` are different keys. A bracket
+holding just a number of up to four digits stays too, because `Show - [05]` is the episode.
 So `Bonus/BD Menu/[Salender-Raws] Mayo Chiki! BD Menu Vol.1 (BDRip ...).mkv` is
 `mayo chiki! bd menu vol.1`, and the same episode from another group or encode has the same key.
+
+A key with **no letter** in it (`05`, `01 - 02`) is the same in every season and show, so it is
+neither written nor applied (`is_hintable_key`).
 
 **Writing** (`UpdateReleaseFileMappingsUseCase._remember_hints`, after the save succeeded): for each
 file the save *changed* (a file the command leaves as it was writes nothing):
@@ -265,7 +286,11 @@ cannot leave a hint on a request they could not map the file to by hand.
 requests the release is linked to, the newest winning per key. For a file with no mapping,
 after the existing mapping and before its name is parsed, a hint with the same key puts it on that
 season and episode of that request (when the request is among the candidates and is not a movie) or
-leaves it out (`ignored`). A hint outranks the extras rule and the name. It works for any new
+leaves it out (`ignored`). A hint outranks the extras rule and the name, but a hint that puts a file on a season is skipped
+when the file's own path names another one (`path_seasons`: a folder that is just `Season N`, `SN` or
+the Russian word and a number, or `SxxEyy` / `NxNN` in the name), so `S1`'s `Show - Alpha` hint does
+not reach `Season 2/Show - Alpha.mkv` of another release of the same request. An `excluded` hint has no
+season and is not checked. It works for any new
 release of the request and, on a re-grab, for the files it added. It never overrides a mapping
 already on the file, and a hint of another request is not read, so a pack's other seasons are
 left to the name.

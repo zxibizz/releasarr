@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 
@@ -113,6 +114,21 @@ _LEADING_TAG_PATTERN = re.compile(r"^\s*\[(?P<tag>[^\]]*)\]\s*")
 _TRAILING_TAG_PATTERN = re.compile(r"\s*(?:\[(?P<square>[^\]]*)\]|\((?P<round>[^)]*)\))\s*$")
 _BARE_NUMBER_PATTERN = re.compile(r"\d{1,4}")
 
+# What a trailing bracket may hold to be taken off a hint key: a CRC32, or only
+# resolution, source, codec and audio tokens. ``(OVA)``, ``(Extended)`` or ``(TV)``
+# say which cut of the episode it is, so they stay.
+_TECH_TOKEN = (
+    r"[0-9a-f]{8}"
+    r"|\d{3,4}[pi]|\d{3,4}x\d{3,4}|4k|uhd"
+    r"|bd|bdrip|brrip|bdremux|remux|blu[\s._-]?ray|dvd|dvdrip|hdtv|hdrip"
+    r"|web[\s._-]?dl|webrip|web"
+    r"|[xh][\s._-]?26[45]|hevc|avc|xvid|divx|hi10p?|hi444p?|10[\s._-]?bit|8[\s._-]?bit"
+    r"|hdr10?|sdr"
+    r"|(?:flac|aac|ac3|eac3|dts(?:[\s._-]?hd)?|truehd|atmos|opus|mp3|ddp?\+?)"
+    r"(?:[\s._-]?\d(?:\.\d)?)?"
+)
+_TECH_TAG_PATTERN = re.compile(rf"(?:{_TECH_TOKEN})(?:[\s,._+/&-]+(?:{_TECH_TOKEN}))*", re.I)
+
 # Quality/codec/audio/source tokens that follow the title in a release name.
 _RELEASE_TAGS = (
     r"\d{3,4}[pi]"
@@ -152,6 +168,8 @@ _SEASON_FOLDER_PATTERN = re.compile(
     re.I,
 )
 
+_SEASON_NUMBER_PATTERN = re.compile(r"\d{1,3}")
+
 _NATURAL_SPLIT_PATTERN = re.compile(r"(\d+)")
 
 _YEAR_PATTERN = re.compile(r"(?<!\d)(?P<year>(?:19|20)\d{2})(?!\d)")
@@ -163,21 +181,80 @@ def is_video_file(name: str) -> bool:
     return os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS
 
 
-def is_extra_file(name: str, path: str | None = None) -> bool:
+def is_extra_file(
+    name: str,
+    path: str | None = None,
+    *,
+    title_words: Collection[str] = (),
+    root: str | None = None,
+) -> bool:
     """Whether a file is bonus material rather than an episode.
 
     A folder of the path named after one of the usual extras (``Bonus``,
     ``BD Menu``, ``NCOP``, ``Trailers``...), or a name carrying ``NCOP``, ``NCED``,
     ``Menu``, ``Trailer``, ``PV``, ``CM`` or ``Preview`` as a word of its own. A
     ``Specials`` folder is not one: those can be season 0.
+
+    Three things keep a file from being taken for one by mistake. ``root``, the
+    folder the whole torrent sits in (``release_root``), is named after the release
+    and not checked. A word of the name that is also a word of a title of the
+    request (``title_words``, from ``words_of``) is the title's, as in ``The Menu``
+    or ``Trailer Park Boys``. And a name that spells out ``S01E02`` or ``1x02`` is
+    an episode whatever else it says; folders of extras still count.
     """
 
     segments = _segments(path or name)
-    for directory in segments[:-1]:
+    directories = segments[:-1]
+    if root is not None and directories and directories[0] == root:
+        directories = directories[1:]
+    for directory in directories:
         if any(word in _EXTRA_FOLDER_WORDS for word in _words(directory)):
             return True
     stem = os.path.splitext(segments[-1] if segments else name)[0]
-    return any(word in _EXTRA_FILE_WORDS for word in _words(stem))
+    if _match_pair(stem) != (None, None):
+        return False
+    return any(word in _EXTRA_FILE_WORDS and word not in title_words for word in _words(stem))
+
+
+def words_of(titles: Iterable[str | None]) -> frozenset[str]:
+    """The words of some titles, lower-cased, for ``is_extra_file``."""
+
+    return frozenset(word for title in titles if title for word in _words(title))
+
+
+def release_root(paths: Iterable[str | None]) -> str | None:
+    """The folder every file of a release sits in, when they all share one.
+
+    A torrent of several files is a folder named after the release, which is no
+    folder of extras whatever it is called. A lone file, or files in no common
+    folder, have none.
+    """
+
+    root: str | None = None
+    seen = False
+    for path in paths:
+        segments = _segments(path)
+        if len(segments) < 2:
+            return None
+        if not seen:
+            root, seen = segments[0], True
+        elif segments[0] != root:
+            return None
+    return root
+
+
+def extra_file_checker(
+    paths: Iterable[str | None], titles: Iterable[str | None] = ()
+) -> Callable[[str, str | None], bool]:
+    """``is_extra_file`` with the release's root folder and the request's titles bound in."""
+
+    root = release_root(paths)
+    title_words = words_of(titles)
+
+    def check(name: str, path: str | None = None) -> bool:
+        return is_extra_file(name, path, title_words=title_words, root=root)
+
+    return check
 
 
 def names_volume(name: str) -> bool:
@@ -191,9 +268,11 @@ def file_hint_key(name: str) -> str:
 
     The file name without its folders and extension, lower-cased, with the tags a
     release group puts around it taken off: a leading ``[Group]`` and trailing
-    ``[CRC32]`` or ``(BDRip ...)`` groups. A bracket holding only a short number
-    stays, since ``Show - [01]`` says which episode it is. The same episode from
-    another group or in another encode therefore has the same key.
+    ``[CRC32]`` or ``(BDRip x264 FLAC)`` groups of technical tokens only. A bracket
+    holding a short number stays, since ``Show - [01]`` says which episode it is,
+    and so does any other, ``(OVA)`` or ``(Extended)``, which says which cut it is.
+    The same episode from another group or in another encode therefore has the same
+    key.
     """
 
     base = os.path.basename(name.replace("\\", "/"))
@@ -208,11 +287,41 @@ def file_hint_key(name: str) -> str:
         trailing = _TRAILING_TAG_PATTERN.search(stem)
         if trailing:
             tag = (trailing.group("square") or trailing.group("round") or "").strip()
-            if not _BARE_NUMBER_PATTERN.fullmatch(tag):
+            if _TECH_TAG_PATTERN.fullmatch(tag):
                 stem = stem[: trailing.start()]
                 stripped = True
     key = " ".join(stem.replace("_", " ").lower().split())
     return (key or base.lower())[:512]
+
+
+def is_hintable_key(key: str) -> bool:
+    """Whether a hint key says enough to be remembered by: it has a letter.
+
+    ``05`` or ``01 - 02`` is the same in every season and every show.
+    """
+
+    return any(char.isalpha() for char in key)
+
+
+def path_seasons(name: str, path: str | None = None) -> set[int]:
+    """The seasons a file's own path names, empty when it names none.
+
+    A folder named after a season only (``Season 2``, ``S02``, the Russian word
+    with a number), or ``S02E05`` / ``2x05`` in the name.
+    """
+
+    segments = _segments(path or name)
+    seasons: set[int] = set()
+    for directory in segments[:-1]:
+        if _SEASON_FOLDER_PATTERN.fullmatch(directory):
+            match = _SEASON_NUMBER_PATTERN.search(directory)
+            if match:
+                seasons.add(int(match.group(0)))
+    stem = os.path.splitext(segments[-1] if segments else name)[0]
+    season, _ = _match_pair(stem)
+    if season is not None:
+        seasons.add(season)
+    return seasons
 
 
 def normalize_title(value: str) -> str:
@@ -514,10 +623,12 @@ def _validated(season: int | None, episode: int | None) -> ParsedEpisode:
 __all__ = [
     "VIDEO_EXTENSIONS",
     "ParsedEpisode",
+    "extra_file_checker",
     "file_hint_key",
     "in_season_folder",
     "is_date_named",
     "is_extra_file",
+    "is_hintable_key",
     "is_video_file",
     "loose_episode_candidates",
     "movie_titles",
@@ -529,4 +640,7 @@ __all__ = [
     "parse_episode",
     "parse_seasons",
     "parse_year",
+    "path_seasons",
+    "release_root",
+    "words_of",
 ]

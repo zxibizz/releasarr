@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A hand-made mapping now outlives the release.** A person's edit of a file (put on a season and
   episode, or ruled out) is remembered on the request, by the file name without folders, extension
-  and the group's tags. A new release of the same request, whether from a replacement, another grab
-  or the bot's search, puts a file with that name where it was put, or leaves it out, before
+  and the group's technical tags (`[Group]`, `[CRC32]`, `(BDRip 1080p x264 FLAC)`; `(OVA)` or
+  `(Extended)` stay in the key). A name with no letter (`05`) is not remembered, and a hint that
+  puts a file on a season does not apply to a file whose path names another season. A new release
+  of the same request, whether from a replacement, another grab or the bot's search, puts a file with that name where it was put, or leaves it out, before
   reading its name. Handing a file back to automapping forgets it. New table `request_file_hints`
   (migration `c7e2a9d4b158`).
 
@@ -21,7 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Extras are no longer numbered as episodes.** A video file in a folder such as `Bonus`, `BD Menu`,
   `Extras`, `NCOP`, `Trailers` or named `NCOP`, `NCED`, `Menu`, `Trailer`, `PV`, `CM`, `Preview` gets
   no season or episode from automapping, and is not listed among the files a re-grab could not
-  map. `Vol.N` is no longer read as an episode number, nor counted on from the previous file.
+  map. The folder the whole torrent sits in is not checked, a word of the request's title is not an
+  extra word (`The Menu`, `Trailer Park Boys`, `Extra Ordinary`), and a name with `S01E02` or
+  `1x02` is an episode whatever its words; folders of extras inside the torrent still count.
+  `Vol.N` is no longer read as an episode number, nor counted on from the previous file.
   Mappings set by hand are untouched.
 
 ## [0.19.0] - 2026-12-16

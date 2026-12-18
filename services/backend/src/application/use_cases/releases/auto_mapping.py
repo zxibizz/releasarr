@@ -210,7 +210,7 @@ class ReleaseAutoMapper:
         if (
             self._sonarr is None
             or not series_ids
-            or not self._file_matcher.needs_air_dates(release.files)
+            or not self._file_matcher.needs_air_dates(release.files, candidates)
         ):
             return {}
 
@@ -267,7 +267,7 @@ class ReleaseAutoMapper:
             for request in release.requests
             if request.season_number is not None
         }
-        missing = self._file_matcher.seasons_in(release.files) - covered
+        missing = self._file_matcher.seasons_in(release.files, release.requests) - covered
 
         for series_id in sorted(series_ids):
             for season in sorted(missing):
