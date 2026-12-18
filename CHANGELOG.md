@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-18
+
 ### Added
 
 - **A hand-made mapping now outlives the release.** A person's edit of a file (put on a season and
@@ -429,7 +431,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.20.0
 [0.19.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.19.0
 [0.18.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.18.0
 [0.17.3]: https://github.com/zxibizz/releasarr/releases/tag/v0.17.3
