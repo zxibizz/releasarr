@@ -264,6 +264,8 @@ class SyncRadarrMediaRequestsUseCase:
             root_folders is not None
             and folders_before is not None
             and existing.id in folders_before
+            # Writing an unchanged folder would still stamp `updated_at`.
+            and root_folder != folders_before[existing.id]
         ):
             await self._repository.set_root_folder_if_unchanged(
                 existing.id, expected=folders_before[existing.id], root_folder_path=root_folder

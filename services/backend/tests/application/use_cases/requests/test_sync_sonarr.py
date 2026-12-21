@@ -1017,3 +1017,26 @@ async def test_sync_sonarr_keeps_the_folder_of_a_title_moved_while_it_was_reques
     season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
     assert season_one is not None
     assert season_one.root_folder_path == "/media/Anime"
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_leaves_a_folder_that_did_not_change_alone() -> None:
+    records = make_existing_records()
+    for record in records.values():
+        record.root_folder_path = "/media/TV"
+    repository = FakeMediaRequestRepository(records=records)
+    sonarr = FolderSonarrService([make_housed_series()], ["/media/TV"])
+    written: list[str] = []
+    original = repository.set_root_folder_if_unchanged
+
+    async def spy(request_id: str, *, expected: str | None, root_folder_path: str | None) -> bool:
+        written.append(request_id)
+        return await original(request_id, expected=expected, root_folder_path=root_folder_path)
+
+    repository.set_root_folder_if_unchanged = spy  # type: ignore[method-assign]
+
+    await make_folder_use_case(repository, sonarr).execute()
+
+    # An unchanged folder is not written, so `updated_at` is not stamped again.
+    assert written == []
+    assert repository.records["req-1"].root_folder_path == "/media/TV"

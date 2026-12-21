@@ -673,3 +673,25 @@ async def test_sync_radarr_keeps_the_folder_of_a_movie_moved_while_it_was_reques
     await make_folder_use_case(repository, radarr).sync_movie_by_id(156)
 
     assert record.root_folder_path == "/media/4K"
+
+
+@pytest.mark.asyncio
+async def test_sync_radarr_leaves_a_folder_that_did_not_change_alone() -> None:
+    kept = make_record("req-1", 156, MediaRequestStatus.PENDING)
+    kept.root_folder_path = "/media/Movies"
+    repository = FakeMediaRequestRepository(records={"req-1": kept})
+    radarr = FolderRadarrService([make_housed_movie()], ["/media/Movies"])
+    written: list[str] = []
+    original = repository.set_root_folder_if_unchanged
+
+    async def spy(request_id: str, *, expected: str | None, root_folder_path: str | None) -> bool:
+        written.append(request_id)
+        return await original(request_id, expected=expected, root_folder_path=root_folder_path)
+
+    repository.set_root_folder_if_unchanged = spy  # type: ignore[method-assign]
+
+    await make_folder_use_case(repository, radarr).execute()
+
+    # An unchanged folder is not written, so `updated_at` is not stamped again.
+    assert written == []
+    assert repository.records["req-1"].root_folder_path == "/media/Movies"
