@@ -122,7 +122,8 @@ rotate the cookie once. See [`frontend.md`](frontend.md#auth).
 Permissions are flat and per-user, not role hierarchies: `role` is `admin` or `user`, and four
 independent booleans (`view all requests`, `tasks`, `indexers`, `logs`) plus a root-folder
 allow-list apply only to `user`. An admin bypasses every one of them. `media_requests.owner_user_id`
-is the one piece of data this all gates, releases included, through the requests they serve — NULL for a request no human owns (everything
+and `media_requests.root_folder_path` are the data this all gates (a user reaches their own requests
+and those in their folders), releases included, through the requests they serve — NULL for a request no human owns (everything
 `sonarr_sync`/`radarr_sync` create, plus anything added via the service key), set once at
 creation for anything a signed-in user adds, and reassignable afterwards only by an admin. See
 [`data-model.md`](data-model.md#ownership-and-permissions).

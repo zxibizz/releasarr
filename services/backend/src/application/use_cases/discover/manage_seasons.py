@@ -272,7 +272,7 @@ class UpdateRequestSeasonsUseCase:
                 if season in requested
                 else None
             )
-            if request is None or not scope.permits(request.owner_user_id):
+            if request is None or not scope.permits(request):
                 others.append(season)
         if others:
             raise SeasonsRequestedByOthersError(others)

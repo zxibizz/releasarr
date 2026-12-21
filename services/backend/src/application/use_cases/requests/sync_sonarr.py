@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from loguru._logger import Logger
 
+from src.application.interfaces.arr import ArrRootFolder
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
     DuplicateMediaRequestError,
@@ -27,6 +28,7 @@ from src.application.utility.localization import (
     merge_default_localization,
 )
 from src.application.utility.metadata_cache import SupportsWarning, get_cached_metadata
+from src.application.utility.root_folders import stored_root_folder
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaRequestStatus, MediaType
 
@@ -68,6 +70,7 @@ class SyncSonarrMediaRequestsUseCase:
         result = SyncSonarrResult()
         self._metadata_cache.clear()
         library = await self._sonarr.list_series()
+        root_folders = await self._read_root_folders()
 
         # The monitored seasons of every series are what releasarr tracks. A
         # series whose add options are still set is mid-scan and its season flags
@@ -135,6 +138,7 @@ class SyncSonarrMediaRequestsUseCase:
                 season_number,
                 owner_user_id=series_owners.get(series_id),
                 verdicts=verdicts,
+                root_folders=root_folders,
             )
             if outcome == "created":
                 result.created += 1
@@ -171,11 +175,16 @@ class SyncSonarrMediaRequestsUseCase:
 
         self._metadata_cache.clear()
         details = await self._sonarr.get_series(series_id)
+        root_folders = await self._read_root_folders()
 
         request_ids: list[str] = []
         for season_number in sorted(set(season_numbers)):
             await self._sync_season(
-                details, season_number, owner_user_id=owner_user_id, asked_by=scope
+                details,
+                season_number,
+                owner_user_id=owner_user_id,
+                asked_by=scope,
+                root_folders=root_folders,
             )
             record = await self._repository.find_by_sonarr(
                 sonarr_series_id=series_id,
@@ -193,8 +202,13 @@ class SyncSonarrMediaRequestsUseCase:
         owner_user_id: str | None = None,
         verdicts: dict[str, ArrCompletion] | None = None,
         asked_by: RequestScope | None = None,
+        root_folders: list[ArrRootFolder] | None = None,
     ) -> str:
-        """Create or update a Sonarr-backed request for a specific season."""
+        """Create or update a Sonarr-backed request for a specific season.
+
+        ``root_folders`` is Sonarr's configured list, or None when it could not be
+        read: a request then keeps the folder it had.
+        """
 
         existing = await self._repository.find_by_sonarr(
             sonarr_series_id=details.id,
@@ -231,6 +245,7 @@ class SyncSonarrMediaRequestsUseCase:
         overview_value = self._localization.select(localizations, "overview", details.overview)
         overview = overview_value or None
         poster_url = details.poster_url or (metadata.image_url if metadata else None)
+        root_folder = stored_root_folder(details.path, details.root_folder_path, root_folders or [])
 
         if existing is None:
             data = CreateMediaRequestData(
@@ -253,6 +268,7 @@ class SyncSonarrMediaRequestsUseCase:
                 sonarr_series_id=details.id,
                 localizations=localizations,
                 owner_user_id=owner_user_id,
+                root_folder_path=root_folder,
             )
             try:
                 await self._repository.create_request(data)
@@ -295,6 +311,8 @@ class SyncSonarrMediaRequestsUseCase:
             sonarr_series_id=details.id,
             localizations=localizations,
         )
+        if root_folders is not None:
+            update.root_folder_path = root_folder
         if asked_by is not None and reopens(existing, asked_by):
             update.status = MediaRequestStatus.PENDING
         await self._repository.update_request(existing.id, update)
@@ -305,6 +323,18 @@ class SyncSonarrMediaRequestsUseCase:
             season_number=season_number,
         )
         return "updated"
+
+    async def _read_root_folders(self) -> list[ArrRootFolder] | None:
+        """Sonarr's configured root folders, once for a sweep; None if they cannot be read."""
+
+        try:
+            return await self._sonarr.get_root_folders()
+        except Exception as exc:
+            self._logger.warning(
+                "Could not read Sonarr's root folders; requests keep the folder they had",
+                error=str(exc),
+            )
+            return None
 
     def _build_request_title(self, series_title: str, season_number: int) -> str:
         if season_number <= 0:

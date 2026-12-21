@@ -17,7 +17,8 @@ export interface paths {
         /**
          * Create a media request
          * @description The request belongs to the calling user; one created with the service API
-         *     key belongs to nobody.
+         *     key belongs to nobody. Its folder is filled by the next sync with Sonarr or
+         *     Radarr, not by the caller.
          */
         post: operations["createRequest"];
         delete?: never;
@@ -194,8 +195,9 @@ export interface paths {
         };
         /**
          * List releases
-         * @description A caller without `can_view_all_requests` gets only the releases of their
-         *     own requests, with or without `request_id`.
+         * @description A caller without `can_view_all_requests` gets only the releases of requests
+         *     they own or that sit in one of their `allowed_root_folders`, with or
+         *     without `request_id`.
          */
         get: operations["listReleases"];
         put?: never;
@@ -1308,6 +1310,8 @@ export interface components {
             newest_release_published_at?: string | null;
             /** @description Identifier of the user this request belongs to. Null when unowned (e.g. auto-synced). */
             owner_user_id?: string | null;
+            /** @description The library root folder the title lives in, without a trailing separator, as the last sync with Sonarr or Radarr saw it. Null while unknown. Read only: create and update ignore it. A user whose `allowed_root_folders` hold it reaches this request. */
+            root_folder_path?: string | null;
             /** @description Localized titles and overviews keyed by 3-letter language codes. */
             localizations?: {
                 [key: string]: components["schemas"]["MediaLocalization"];
@@ -1986,7 +1990,7 @@ export interface components {
             can_access_tasks: boolean;
             can_access_indexers: boolean;
             can_access_logs: boolean;
-            /** @description Library root folders this user may add to. Empty means unrestricted. */
+            /** @description Library root folders this user may add to (empty means unrestricted), and, for a user without `can_view_all_requests`, the folders whose requests they may see and change whoever added them, even with nobody behind them. A folder matches as a whole, without its trailing separator. Empty adds no access to requests: only their own stay. */
             allowed_root_folders: string[];
             /** Format: date-time */
             last_login_at?: string | null;
@@ -2151,7 +2155,7 @@ export interface components {
         RequestStatus: components["schemas"]["MediaRequestStatusFilter"];
         /** @description Filter requests by media type. */
         RequestType: components["schemas"]["MediaType"];
-        /** @description Filter requests by owner user id. Only callers with view_all_requests (or an admin) may use this; others are restricted to their own. */
+        /** @description Filter requests by owner user id. A caller without view_all_requests may pass only their own id, which narrows the list to the requests they own; another id answers 403. */
         RequestOwner: string;
         /** @description Filter to requests with (`true`) or without (`false`) at least one warning. */
         RequestHasWarnings: boolean;
@@ -2204,7 +2208,7 @@ export interface operations {
                 status?: components["parameters"]["RequestStatus"];
                 /** @description Filter requests by media type. */
                 type?: components["parameters"]["RequestType"];
-                /** @description Filter requests by owner user id. Only callers with view_all_requests (or an admin) may use this; others are restricted to their own. */
+                /** @description Filter requests by owner user id. A caller without view_all_requests may pass only their own id, which narrows the list to the requests they own; another id answers 403. */
                 owner?: components["parameters"]["RequestOwner"];
                 /** @description Filter to requests with (`true`) or without (`false`) at least one warning. */
                 has_warnings?: components["parameters"]["RequestHasWarnings"];
@@ -2237,7 +2241,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The caller is restricted to their own requests and may not filter by owner. */
+            /** @description The caller sees only their own requests and those in their folders, and may filter by their own id only. */
             403: {
                 headers: {
                     [name: string]: unknown;

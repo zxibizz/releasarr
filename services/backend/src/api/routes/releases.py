@@ -523,7 +523,7 @@ async def list_releases(
         per_page=per_page,
         status=status_value,
         request_id=request_id,
-        owner_user_id=principal.scope.owner_user_id,
+        scope=principal.scope,
     )
     page_dto = await list_use_case.execute(options)
     return _page_to_response(page_dto)

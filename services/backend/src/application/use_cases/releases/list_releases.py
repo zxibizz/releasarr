@@ -35,7 +35,8 @@ class ListReleasesUseCase:
             per_page=per_page,
             status=opts.status,
             request_id=opts.request_id,
-            owner_user_id=opts.owner_user_id,
+            visible_to_user_id=opts.scope.owner_user_id,
+            visible_root_folders=opts.scope.root_folders,
         )
 
         rows_by_release = await self._warning_repository.list_for_releases(

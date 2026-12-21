@@ -18,12 +18,14 @@ export function RequestOwner({ request }: { request: MediaRequest }) {
   const updateOwner = useUpdateRequestOwner(request.id);
 
   if (!isAdmin) {
-    // A restricted viewer only ever sees their own requests, so there is
-    // nothing to resolve here beyond their own name, already in context.
-    const label =
-      request.owner_user_id === user?.id
+    // A restricted viewer sees their own requests and those in their folders, and
+    // may not list users, so beyond their own name, already in context, there is
+    // nothing to resolve: somebody else's is "another user".
+    const label = !request.owner_user_id
+      ? t('requestPage.owner.unowned')
+      : request.owner_user_id === user?.id
         ? user?.display_name || user?.username
-        : t('requestPage.owner.unowned');
+        : t('requestPage.owner.another');
     return (
       <Group gap={6}>
         <Text size="sm" c="dimmed">

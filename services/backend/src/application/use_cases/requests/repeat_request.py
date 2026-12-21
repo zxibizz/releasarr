@@ -21,7 +21,7 @@ def repeat_refusal(existing: MediaRequestRecord, scope: RequestScope) -> RepeatR
     """
 
     completed = existing.status is MediaRequestStatus.COMPLETED
-    if scope.permits(existing.owner_user_id) and (REOPEN_COMPLETED or not completed):
+    if scope.permits(existing) and (REOPEN_COMPLETED or not completed):
         return None
     return RepeatRefusal.ALREADY_IN_LIBRARY if completed else RepeatRefusal.ALREADY_REQUESTED
 

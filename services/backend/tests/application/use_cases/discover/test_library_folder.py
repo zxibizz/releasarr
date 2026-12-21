@@ -210,3 +210,59 @@ async def test_an_unknown_request_is_not_found() -> None:
             sonarr_service=series_sonarr(),
             radarr_service=FakeRadarrService(),
         ).execute("missing")
+
+
+@pytest.mark.asyncio
+async def test_moving_a_series_gives_every_request_of_it_the_new_folder() -> None:
+    repository = FakeMediaRequestRepository(
+        {
+            "req-1": make_record("req-1", season_number=1, sonarr_series_id=12),
+            "req-2": make_record("req-2", season_number=2, sonarr_series_id=12),
+            "req-other": make_record("req-other", season_number=1, sonarr_series_id=99),
+        }
+    )
+    repository.records["req-1"].root_folder_path = "/Media/TV Shows"
+    repository.records["req-other"].root_folder_path = "/Media/TV Shows"
+
+    await build_move(repository, series_sonarr()).execute(
+        "req-1", MoveLibraryFolderCommand(root_folder_path="/Media/Anime Series/")
+    )
+
+    assert repository.records["req-1"].root_folder_path == "/Media/Anime Series"
+    assert repository.records["req-2"].root_folder_path == "/Media/Anime Series"
+    assert repository.records["req-other"].root_folder_path == "/Media/TV Shows"
+
+
+@pytest.mark.asyncio
+async def test_moving_a_movie_gives_its_request_the_new_folder() -> None:
+    details = make_movie_details(31)
+    details.path = "/movies/Example Movie (2021)"
+    radarr = FakeRadarrService(
+        catalogue={31: details},
+        root_folders=[ArrRootFolder(path="/movies"), ArrRootFolder(path="/anime-movies")],
+    )
+    repository = FakeMediaRequestRepository(
+        {"req-1": make_record("req-1", media_type=MediaType.MOVIE, radarr_movie_id=31)}
+    )
+
+    await build_move(repository, FakeSonarrService(), radarr).execute(
+        "req-1", MoveLibraryFolderCommand(root_folder_path="/anime-movies")
+    )
+
+    assert repository.records["req-1"].root_folder_path == "/anime-movies"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_move_leaves_the_folder_of_the_requests_alone() -> None:
+    repository = series_repository()
+    repository.records["req-1"].root_folder_path = "/Media/TV Shows"
+
+    with pytest.raises(DisallowedRootFolderError):
+        await build_move(repository, series_sonarr()).execute(
+            "req-1",
+            MoveLibraryFolderCommand(
+                root_folder_path="/Media/Anime Series/", allowed_root_folders=["/Media/TV Shows/"]
+            ),
+        )
+
+    assert repository.records["req-1"].root_folder_path == "/Media/TV Shows"

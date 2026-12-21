@@ -132,7 +132,7 @@ class RefreshRequestReleasesUseCase:
         """
 
         request = await self._request_repository.get_request(command.request_id)
-        if request is None or not command.scope.permits(request.owner_user_id):
+        if request is None or not command.scope.permits(request):
             raise MediaRequestNotFoundError(command.request_id)
 
     async def _regrab_finished(

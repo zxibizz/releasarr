@@ -14,7 +14,7 @@ class ListReleasesOptions:
     per_page: int | None = None
     status: ReleaseStatus | None = None
     request_id: str | None = None
-    owner_user_id: str | None = None
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
 
 
 @dataclass(slots=True)

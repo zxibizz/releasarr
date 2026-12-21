@@ -82,6 +82,7 @@ class ReleaseRequestSnapshot:
     radarr_movie_id: int | None = None
     year: int | None = None
     owner_user_id: str | None = None
+    root_folder_path: str | None = None
     # Every title the request is known by. A movie's own title is whichever
     # language won the localization, so matching a release named in another
     # language needs the alternatives too.
@@ -299,12 +300,14 @@ class ReleaseRepository(Protocol):
         per_page: int,
         status: ReleaseStatus | None,
         request_id: str | None,
-        owner_user_id: str | None = None,
+        visible_to_user_id: str | None = None,
+        visible_root_folders: Sequence[str] = (),
     ) -> tuple[list[ReleaseRecord], int]:
         """Return paginated releases matching the provided filters.
 
-        ``owner_user_id``, when set, keeps only releases linked to a request of
-        that owner, and with ``request_id`` only if that request is theirs.
+        ``visible_to_user_id``, when set, keeps only releases linked to a request
+        that user may see (their own, or in one of ``visible_root_folders``), and
+        with ``request_id`` only if that one request is visible to them.
         """
 
     async def create_release(self, data: CreateReleaseData) -> ReleaseRecord:

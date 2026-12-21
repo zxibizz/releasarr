@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from src.application.interfaces.users import UserRecord
@@ -65,18 +66,76 @@ def test_populated_allowed_root_folders_are_returned_verbatim() -> None:
     assert allowed_root_folders(user) == ["/movies"]
 
 
+@dataclass
+class _Req:
+    owner_user_id: str | None = None
+    root_folder_path: str | None = None
+
+
 def test_scope_for_user_without_view_all_is_restricted_to_self() -> None:
     user = _make_user()
     scope = RequestScope.for_user(user)
     assert scope.is_restricted
-    assert scope.permits(user.id)
-    assert not scope.permits("someone-else")
-    assert not scope.permits(None)
+    assert scope.permits(_Req(user.id))
+    assert not scope.permits(_Req("someone-else"))
+    assert not scope.permits(_Req(None))
 
 
 def test_scope_for_user_with_view_all_is_unrestricted() -> None:
     user = _make_user(can_view_all_requests=True)
     scope = RequestScope.for_user(user)
     assert not scope.is_restricted
-    assert scope.permits(None)
-    assert scope.permits("anyone")
+    assert scope.permits(_Req(None))
+    assert scope.permits(_Req("anyone"))
+
+
+def test_a_restricted_scope_adds_the_users_folders_to_their_own_requests() -> None:
+    scope = RequestScope.for_user(_make_user(allowed_root_folders=["/Media/TV/"]))
+
+    assert scope.root_folders == ("/Media/TV",)
+    assert scope.permits(_Req("someone-else", "/Media/TV"))
+    assert scope.permits(_Req(None, "/Media/TV"))
+    assert scope.permits(_Req(None, "/Media/TV/"))
+    assert scope.permits(_Req("u1", "/Media/Movies"))
+
+
+def test_a_folder_is_matched_whole_not_as_a_prefix() -> None:
+    scope = RequestScope.for_user(_make_user(allowed_root_folders=["/Media/TV"]))
+
+    assert not scope.permits(_Req("someone-else", "/Media/TV Shows"))
+    assert not scope.permits(_Req("someone-else", "/Media/TV/Anime"))
+    assert not scope.permits(_Req("someone-else", "/Media"))
+
+
+def test_a_request_with_an_unknown_folder_is_reached_by_its_owner_alone() -> None:
+    scope = RequestScope.for_user(_make_user(allowed_root_folders=["/Media/TV"]))
+
+    assert not scope.permits(_Req("someone-else", None))
+    assert not scope.permits(_Req(None, None))
+    assert scope.permits(_Req("u1", None))
+
+
+def test_no_folders_leave_a_user_their_own_requests() -> None:
+    scope = RequestScope.for_user(_make_user(allowed_root_folders=[]))
+
+    assert scope.root_folders == ()
+    assert not scope.permits(_Req(None, "/Media/TV"))
+    assert not scope.permits(_Req("someone-else", ""))
+
+
+def test_an_admin_and_a_viewer_of_everything_get_no_folders_but_see_all() -> None:
+    admin = RequestScope.for_user(_make_user(role=UserRole.ADMIN, allowed_root_folders=["/a"]))
+    viewer = RequestScope.for_user(
+        _make_user(can_view_all_requests=True, allowed_root_folders=["/a"])
+    )
+
+    for scope in (admin, viewer):
+        assert not scope.is_restricted
+        assert scope.root_folders == ()
+        assert scope.permits(_Req(None, None))
+
+
+def test_the_scope_for_changes_carries_the_folders_too() -> None:
+    scope = RequestScope.for_changes(_make_user(allowed_root_folders=["/Media/TV"]))
+
+    assert scope.permits(_Req("someone-else", "/Media/TV"))

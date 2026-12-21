@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -50,6 +51,8 @@ class MediaRequestRecord:
     exported_at: datetime | None = None
     owner_user_id: str | None = None
     newest_release_published_at: datetime | None = None
+    # Where the title lives; null while the sync has not seen it. Set by the sync only.
+    root_folder_path: str | None = None
 
 
 @dataclass(slots=True)
@@ -78,6 +81,8 @@ class CreateMediaRequestData:
     exported_at: datetime | None = None
     owner_user_id: str | None = None
     newest_release_published_at: datetime | None = None
+    # Where the title lives; null while the sync has not seen it. Set by the sync only.
+    root_folder_path: str | None = None
 
 
 @dataclass(slots=True)
@@ -108,6 +113,7 @@ class UpdateMediaRequestData:
     exported_at: datetime | _Unset | None = UNSET
     owner_user_id: str | _Unset | None = UNSET
     newest_release_published_at: datetime | _Unset | None = UNSET
+    root_folder_path: str | _Unset | None = UNSET
 
 
 class MediaRequestRepository(Protocol):
@@ -121,6 +127,8 @@ class MediaRequestRepository(Protocol):
         status: MediaRequestStatus | None,
         media_type: MediaType | None,
         owner_user_id: str | None = None,
+        visible_to_user_id: str | None = None,
+        visible_root_folders: Sequence[str] = (),
         has_warnings: bool | None = None,
         active_only: bool = False,
         search: str | None = None,
@@ -130,6 +138,9 @@ class MediaRequestRepository(Protocol):
 
         ``owner_user_id``, when set, restricts the results to that owner's
         requests; otherwise every request is eligible regardless of owner.
+        ``visible_to_user_id``, when set, restricts them to what that user may see:
+        their own requests and those whose ``root_folder_path`` is one of
+        ``visible_root_folders``.
         ``has_warnings``, when set, restricts to requests with (``True``) or
         without (``False``) at least one row in `request_warnings`.
         ``active_only`` excludes completed requests, and ``search`` matches

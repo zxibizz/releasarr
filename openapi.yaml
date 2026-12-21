@@ -47,7 +47,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: The caller is restricted to their own requests and may not filter by owner.
+          description: The caller sees only their own requests and those in their folders, and may filter by their own id only.
           content:
             application/json:
               schema:
@@ -63,7 +63,8 @@ paths:
       summary: Create a media request
       description: |
         The request belongs to the calling user; one created with the service API
-        key belongs to nobody.
+        key belongs to nobody. Its folder is filled by the next sync with Sonarr or
+        Radarr, not by the caller.
       operationId: createRequest
       requestBody:
         required: true
@@ -556,8 +557,9 @@ paths:
       tags: [Releases]
       summary: List releases
       description: |
-        A caller without `can_view_all_requests` gets only the releases of their
-        own requests, with or without `request_id`.
+        A caller without `can_view_all_requests` gets only the releases of requests
+        they own or that sit in one of their `allowed_root_folders`, with or
+        without `request_id`.
       operationId: listReleases
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -2771,8 +2773,9 @@ components:
       schema:
         type: string
       description: >-
-        Filter requests by owner user id. Only callers with view_all_requests
-        (or an admin) may use this; others are restricted to their own.
+        Filter requests by owner user id. A caller without view_all_requests may
+        pass only their own id, which narrows the list to the requests they own;
+        another id answers 403.
     RequestHasWarnings:
       in: query
       name: has_warnings
@@ -3201,6 +3204,14 @@ components:
           type: string
           nullable: true
           description: Identifier of the user this request belongs to. Null when unowned (e.g. auto-synced).
+        root_folder_path:
+          type: string
+          nullable: true
+          description: >-
+            The library root folder the title lives in, without a trailing separator, as
+            the last sync with Sonarr or Radarr saw it. Null while unknown. Read only:
+            create and update ignore it. A user whose `allowed_root_folders` hold it
+            reaches this request.
         localizations:
           type: object
           description: Localized titles and overviews keyed by 3-letter language codes.
@@ -4526,7 +4537,12 @@ components:
           type: array
           items:
             type: string
-          description: Library root folders this user may add to. Empty means unrestricted.
+          description: >-
+            Library root folders this user may add to (empty means unrestricted), and,
+            for a user without `can_view_all_requests`, the folders whose requests
+            they may see and change whoever added them, even with nobody behind them.
+            A folder matches as a whole, without its trailing separator. Empty adds no
+            access to requests: only their own stay.
         last_login_at:
           type: string
           format: date-time

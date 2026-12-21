@@ -57,7 +57,7 @@ class RequestAccess:
         visible: set[str] = set()
         for request_id in ids:
             record = await self._requests.get_request(request_id)
-            if record is not None and scope.permits(record.owner_user_id):
+            if record is not None and scope.permits(record):
                 visible.add(request_id)
         return visible
 
@@ -65,7 +65,7 @@ class RequestAccess:
         """Raise unless the request exists and the scope covers it."""
 
         record = await self._requests.get_request(request_id)
-        if record is None or not scope.permits(record.owner_user_id):
+        if record is None or not scope.permits(record):
             raise MediaRequestNotFoundError(request_id)
 
     async def require_release(self, scope: RequestScope, release_id: str) -> ReleaseRecord:
@@ -115,7 +115,7 @@ class RequestAccess:
                 continue
             request_id = mapping.request_id or ""
             request = await self._requests.get_request(request_id)
-            if request is None or not scope.permits(request.owner_user_id):
+            if request is None or not scope.permits(request):
                 raise MediaRequestNotFoundError(request_id)
             if not may_map(scope, request, mapping):
                 raise MappingNotAllowedError(release_id, file_id)
@@ -152,13 +152,13 @@ class RequestAccess:
     def _sees(scope: RequestScope, release: ReleaseRecord) -> bool:
         if not scope.is_restricted:
             return True
-        return any(scope.permits(request.owner_user_id) for request in release.requests)
+        return any(scope.permits(request) for request in release.requests)
 
     @staticmethod
     def _changes(scope: RequestScope, release: ReleaseRecord) -> bool:
         grabbed = release.grabbed_by_user_id == scope.owner_user_id
         return all(
-            scope.permits(request.owner_user_id) or (grabbed and request.owner_user_id is None)
+            scope.permits(request) or (grabbed and request.owner_user_id is None)
             for request in release.requests
         )
 

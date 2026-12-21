@@ -147,6 +147,9 @@ class MediaRequest(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         index=True,
     )
+    # The root folder the title lives in, as the sync last saw it; null while unknown.
+    # What a user's media folders grant access to, so it is kept off the *arr round trip.
+    root_folder_path: Mapped[str | None] = mapped_column(String(1024), index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utc_now,

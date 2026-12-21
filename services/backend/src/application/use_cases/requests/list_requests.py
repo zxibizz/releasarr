@@ -35,6 +35,8 @@ class ListMediaRequestsUseCase:
             status=opts.status,
             media_type=opts.media_type,
             owner_user_id=opts.owner_user_id,
+            visible_to_user_id=opts.scope.owner_user_id,
+            visible_root_folders=opts.scope.root_folders,
             has_warnings=opts.has_warnings,
             active_only=opts.active_only,
             search=opts.search,

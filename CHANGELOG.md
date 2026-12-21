@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A user's media folders open the requests in them.** Until now a user without "view all requests"
+  reached only the requests they added. Now they also reach every request whose title lives in one of
+  their `allowed_root_folders`, whoever added it and even when nobody did: they see it, change it,
+  download for it, map files to it and delete it, and the releases of such requests show in their
+  list and open for them. A folder matches as a whole (`/Media/TV` is not `/Media/TV Shows`), the
+  trailing separator does not count, no folders open nothing (the user keeps their own requests),
+  and a request whose folder is not known is reached by its owner alone. Admins, "view all" users
+  and the service key are as before. A torrent or release shared with a request the user cannot
+  reach can still be seen but not changed. `GET /requests?owner=` takes the caller's own id from such
+  a user and refuses any other with 403.
+- **Requests carry their root folder.** New `root_folder_path` on a request (read only, `null` while
+  unknown), filled by both syncs with Sonarr and Radarr, the full one and the one that runs when a
+  title is requested, and set on every request of a series when its folder is moved. A root folder
+  list that cannot be read leaves the stored folder as it was and does not fail the sync. New column
+  (migration `a9d4e6b2c801`); the first sync after the update fills it in.
+- The users form says what the folders open, and a request of another user in the viewer's folder
+  reads "Another user" instead of "Unowned".
+
 ## [0.20.0] - 2026-12-18
 
 ### Added

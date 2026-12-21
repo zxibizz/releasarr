@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from loguru._logger import Logger
 
+from src.application.interfaces.arr import ArrRootFolder
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
     DuplicateMediaRequestError,
@@ -27,6 +28,7 @@ from src.application.utility.localization import (
     merge_default_localization,
 )
 from src.application.utility.metadata_cache import SupportsWarning, get_cached_metadata
+from src.application.utility.root_folders import stored_root_folder
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaRequestStatus, MediaType
 
@@ -68,6 +70,7 @@ class SyncRadarrMediaRequestsUseCase:
         result = SyncRadarrResult()
         self._metadata_cache.clear()
         library = await self._radarr.list_movies()
+        root_folders = await self._read_root_folders()
         wanted = {movie.id: movie for movie in library if movie.monitored}
 
         existing = await self._repository.list_radarr_requests()
@@ -103,7 +106,7 @@ class SyncRadarrMediaRequestsUseCase:
         verdicts: dict[str, ArrCompletion] = {}
 
         for movie in wanted.values():
-            outcome = await self._sync_movie(movie, verdicts=verdicts)
+            outcome = await self._sync_movie(movie, verdicts=verdicts, root_folders=root_folders)
             if outcome == "created":
                 result.created += 1
             elif outcome == "updated":
@@ -137,7 +140,10 @@ class SyncRadarrMediaRequestsUseCase:
 
         self._metadata_cache.clear()
         details = await self._radarr.get_movie(movie_id)
-        await self._sync_movie(details, owner_user_id=owner_user_id, asked_by=scope)
+        root_folders = await self._read_root_folders()
+        await self._sync_movie(
+            details, owner_user_id=owner_user_id, asked_by=scope, root_folders=root_folders
+        )
 
         record = await self._repository.find_by_radarr(radarr_movie_id=movie_id)
         return None if record is None else record.id
@@ -149,8 +155,13 @@ class SyncRadarrMediaRequestsUseCase:
         owner_user_id: str | None = None,
         verdicts: dict[str, ArrCompletion] | None = None,
         asked_by: RequestScope | None = None,
+        root_folders: list[ArrRootFolder] | None = None,
     ) -> str:
-        """Create or update a Radarr-backed request for a single movie."""
+        """Create or update a Radarr-backed request for a single movie.
+
+        ``root_folders`` is Radarr's configured list, or None when it could not be
+        read: a request then keeps the folder it had.
+        """
 
         existing = await self._repository.find_by_radarr(radarr_movie_id=details.id)
 
@@ -171,6 +182,7 @@ class SyncRadarrMediaRequestsUseCase:
         overview = self._localization.select(localizations, "overview", details.overview) or None
         year = details.year or 0
         genres = list(details.genres)
+        root_folder = stored_root_folder(details.path, details.root_folder_path, root_folders or [])
 
         if existing is None:
             data = CreateMediaRequestData(
@@ -193,6 +205,7 @@ class SyncRadarrMediaRequestsUseCase:
                 radarr_movie_id=details.id,
                 localizations=localizations,
                 owner_user_id=owner_user_id,
+                root_folder_path=root_folder,
             )
             try:
                 await self._repository.create_request(data)
@@ -227,6 +240,8 @@ class SyncRadarrMediaRequestsUseCase:
             radarr_movie_id=details.id,
             localizations=localizations,
         )
+        if root_folders is not None:
+            update.root_folder_path = root_folder
         if asked_by is not None and reopens(existing, asked_by):
             update.status = MediaRequestStatus.PENDING
         await self._repository.update_request(existing.id, update)
@@ -236,6 +251,18 @@ class SyncRadarrMediaRequestsUseCase:
             radarr_movie_id=details.id,
         )
         return "updated"
+
+    async def _read_root_folders(self) -> list[ArrRootFolder] | None:
+        """Radarr's configured root folders, once for a sweep; None if they cannot be read."""
+
+        try:
+            return await self._radarr.get_root_folders()
+        except Exception as exc:
+            self._logger.warning(
+                "Could not read Radarr's root folders; requests keep the folder they had",
+                error=str(exc),
+            )
+            return None
 
     async def _load_tmdb_metadata(self, details: MovieDetails) -> TmdbMovieMetadata | None:
         if not self._tmdb.is_configured or details.tmdb_id is None:

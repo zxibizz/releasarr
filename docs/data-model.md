@@ -125,9 +125,19 @@ owning user — the state every request created by `sonarr_sync`/`radarr_sync` s
 in unless an admin reassigns it, or a human added it themselves through `/discover/requests`, in
 which case it is set once, at creation, and never overwritten by a later sync (see
 `sync_sonarr.py`/`sync_radarr.py`'s `owner_user_id` parameter, applied only on the
-`existing is None` branch). A request without an owner is visible only to a caller whose
-effective scope is unrestricted (an admin, or a user with `can_view_all_requests`) — see
-"Ownership and permissions" below.
+`existing is None` branch). A request without an owner is visible to a caller whose effective
+scope is unrestricted (an admin, or a user with `can_view_all_requests`), and to a user whose
+`allowed_root_folders` hold the request's `root_folder_path` — see "Ownership and permissions"
+below.
+
+`root_folder_path` is a nullable string: the library root folder the title lives in, without its
+trailing separator, as the last Sonarr/Radarr sync saw it (`root_folder_of` in
+`application/utility/root_folders.py`, against the root folder list the *arr reports, read once per
+sweep). Both syncs write it, the full sweep and the add-one-title path alike, and moving a title
+(`PUT /requests/{id}/library-folder`) writes it on every request of the series. A list that cannot
+be read leaves the stored value alone and does not fail the sync. NULL means unknown. It is
+read-only for clients: create and update do not take it, so a caller cannot put a request into a
+folder (or onto someone else's Sonarr/Radarr id) to reach what is in it.
 
 ### `releases`
 
@@ -364,9 +374,17 @@ resolved settings, can notice a change without a restart: both poll the revision
 
 `RequestScope` (`application/use_cases/auth/permissions.py`) is the one thing that decides which
 media requests a caller may see: `unrestricted()` for an admin or `can_view_all_requests`, else
-`owned_by(user.id)`. It is threaded into `MediaRequestRepository.list_requests` and
-`ReleaseRepository.list_releases` as `owner_user_id`, and `RequestAccess`
-(`application/use_cases/requests/access.py`) checks it for a single resource.
+`owned_by(user.id, user.allowed_root_folders)`: the user's own requests, plus every request whose
+`root_folder_path` is one of their folders, whoever added it and even with no owner. Folders are
+compared whole, without a trailing separator (`/Media/TV` is not `/Media/TV Shows`); an empty
+folder list adds nothing (here, unlike for adding, empty is not "everything"), and a request with
+no known folder is reached by its owner alone. `RequestScope.permits(request)` takes the request,
+so no caller can check the owner and forget the folder. The same rule is `visible_requests_clause`
+(`db/request_visibility.py`) in SQL: `list_requests` and `list_releases` take it as
+`visible_to_user_id` + `visible_root_folders`, so totals and pages count only what is visible, and
+`RequestAccess` (`application/use_cases/requests/access.py`) checks it for a single resource.
+A deleted user (`GrabberScopes`) has no folders. `GET /requests?owner=` takes the caller's own id
+from a restricted user (narrowing to their own) and answers 403 for any other.
 An out-of-scope request 404s rather than 403s — a 403 would confirm the row exists.
 
 A release has no owner; it goes by the requests it is linked to:
@@ -517,6 +535,7 @@ one is a four-place change plus a migration.
 | `a4c8e2f6b013` | Add `releases.grabbed_by_user_id`, `releases.torrent_added` and `release_files.mapped_freely` |
 | `b6d1f4a9c027` | Add `releases.keep_existing_files` and `release_files.skip_reason` |
 | `c7e2a9d4b158` | Create `request_file_hints` |
+| `a9d4e6b2c801` | Add `media_requests.root_folder_path` |
 
 ## The enum migration trap
 

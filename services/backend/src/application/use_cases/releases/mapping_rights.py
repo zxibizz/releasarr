@@ -53,7 +53,7 @@ def may_map(
 
     if not scope.is_restricted:
         return True
-    if not scope.permits(request.owner_user_id) or request.media_type is not mapping.mapping_type:
+    if not scope.permits(request) or request.media_type is not mapping.mapping_type:
         return False
     return mapping.mapping_type is MediaType.MOVIE or mapping.season == request.season_number
 

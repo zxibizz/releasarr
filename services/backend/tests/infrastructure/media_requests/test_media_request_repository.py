@@ -500,3 +500,103 @@ async def test_a_second_request_for_the_same_thing_is_told_from_other_failures(
     # The id of a row there already.
     with pytest.raises(IntegrityError):
         await repository.create_request(request("first", 3))
+
+
+@pytest.mark.asyncio
+async def test_list_requests_keeps_those_of_the_user_and_of_their_folders_with_true_pages(
+    repository: SqlAlchemyMediaRequestRepository,
+    db_manager: DBManager,
+    seed_request: Callable[[str, MediaRequestStatus, MediaType], Awaitable[None]],
+) -> None:
+    folders = {
+        "req-mine": ("alice", "/anime"),
+        "req-in-tv": ("bob", "/tv"),
+        "req-nobodys-in-tv": (None, "/tv"),
+        "req-prefix": ("bob", "/tv shows"),
+        "req-unknown": (None, None),
+        "req-bobs": ("bob", "/movies"),
+    }
+    async with db_manager.transaction() as session:
+        session.add_all(
+            models.User(id=name, username=name, password_hash="unused") for name in ("alice", "bob")
+        )
+    for request_id in folders:
+        await seed_request(request_id, MediaRequestStatus.PENDING, MediaType.MOVIE)
+    for request_id, (owner, folder) in folders.items():
+        await repository.update_request(
+            request_id, UpdateMediaRequestData(owner_user_id=owner, root_folder_path=folder)
+        )
+
+    async def ids(
+        user: str | None,
+        root_folders: tuple[str, ...] = (),
+        *,
+        page: int = 1,
+        per_page: int = 10,
+        owner: str | None = None,
+    ) -> tuple[set[str], int]:
+        records, total = await repository.list_requests(
+            page=page,
+            per_page=per_page,
+            status=None,
+            media_type=None,
+            owner_user_id=owner,
+            visible_to_user_id=user,
+            visible_root_folders=root_folders,
+        )
+        return {record.id for record in records}, total
+
+    assert await ids(None) == (set(folders), 6)
+    assert await ids("alice") == ({"req-mine"}, 1)
+    assert await ids("alice", ("/tv",)) == ({"req-mine", "req-in-tv", "req-nobodys-in-tv"}, 3)
+    assert await ids("carol", ("/tv", "/movies")) == (
+        {"req-in-tv", "req-nobodys-in-tv", "req-bobs"},
+        3,
+    )
+    assert await ids("carol", ("/tv/",)) == (set(), 0)
+    assert await ids("carol") == (set(), 0)
+    # The owner filter narrows what is visible, it does not widen it.
+    assert await ids("alice", ("/tv",), owner="alice") == ({"req-mine"}, 1)
+    assert await ids("alice", ("/tv",), owner="bob") == ({"req-in-tv"}, 1)
+
+    pages = [await ids("alice", ("/tv",), page=n, per_page=2) for n in (1, 2, 3)]
+    assert [total for _, total in pages] == [3, 3, 3]
+    assert [len(found) for found, _ in pages] == [2, 1, 0]
+    assert set().union(*(found for found, _ in pages)) == {
+        "req-mine",
+        "req-in-tv",
+        "req-nobodys-in-tv",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_request_keeps_the_root_folder_it_is_given(
+    repository: SqlAlchemyMediaRequestRepository,
+) -> None:
+    data = CreateMediaRequestData(
+        id="req-1",
+        media_type=MediaType.MOVIE,
+        title="Example",
+        year=2024,
+        overview="",
+        poster_url=None,
+        genres=[],
+        runtime_minutes=120,
+        imdb_id="tt1234567",
+        season_number=None,
+        total_episodes=None,
+        series_title=None,
+        series_year=None,
+        status=MediaRequestStatus.PENDING,
+        root_folder_path="/movies",
+    )
+
+    created = await repository.create_request(data)
+    untouched = await repository.update_request("req-1", UpdateMediaRequestData(title="Other"))
+    moved = await repository.update_request(
+        "req-1", UpdateMediaRequestData(root_folder_path="/anime")
+    )
+
+    assert created.root_folder_path == "/movies"
+    assert untouched is not None and untouched.root_folder_path == "/movies"
+    assert moved is not None and moved.root_folder_path == "/anime"

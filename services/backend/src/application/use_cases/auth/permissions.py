@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Protocol
 
 from src.application.interfaces.users import UserRecord
+from src.application.utility.root_folders import normalise_root_folder
 from src.domain.enums import UserRole
 
 
@@ -46,38 +49,62 @@ def allowed_root_folders(user: UserRecord) -> list[str] | None:
     return list(user.allowed_root_folders)
 
 
+class ScopedRequest(Protocol):
+    """What a scope looks at in a request: who it belongs to and where its title lives."""
+
+    @property
+    def owner_user_id(self) -> str | None: ...
+
+    @property
+    def root_folder_path(self) -> str | None: ...
+
+
 @dataclass(slots=True, frozen=True)
 class RequestScope:
     """Which media requests a caller may see.
 
-    ``owner_user_id`` set means restricted to that owner; ``None`` means every
-    request, including ones with no owner at all.
+    ``owner_user_id`` set means restricted: to that owner's requests and to the
+    ones whose title lives in one of ``root_folders``, whoever added them and even
+    with nobody behind them. ``None`` means every request, including ones with no
+    owner at all. ``root_folders`` is kept without trailing separators and widens
+    a restricted scope only; a request whose folder is not known is reached by its
+    owner alone.
     """
 
     owner_user_id: str | None = None
+    root_folders: tuple[str, ...] = ()
 
     @classmethod
     def unrestricted(cls) -> RequestScope:
         return cls(owner_user_id=None)
 
     @classmethod
-    def owned_by(cls, user_id: str) -> RequestScope:
-        return cls(owner_user_id=user_id)
+    def owned_by(cls, user_id: str, root_folders: Iterable[str] = ()) -> RequestScope:
+        folders = {normalise_root_folder(folder) for folder in root_folders if folder}
+        return cls(owner_user_id=user_id, root_folders=tuple(sorted(folders)))
 
     @property
     def is_restricted(self) -> bool:
         return self.owner_user_id is not None
 
-    def permits(self, owner_user_id: str | None) -> bool:
-        """Whether a request owned by ``owner_user_id`` is visible in this scope."""
+    def permits(self, request: ScopedRequest) -> bool:
+        """Whether ``request`` is visible in this scope: theirs, or in one of their folders.
 
-        return not self.is_restricted or owner_user_id == self.owner_user_id
+        A folder matches as a whole: ``/Media/TV`` is not ``/Media/TV Shows``.
+        """
+
+        if not self.is_restricted:
+            return True
+        if request.owner_user_id == self.owner_user_id:
+            return True
+        folder = request.root_folder_path
+        return folder is not None and normalise_root_folder(folder) in self.root_folders
 
     @classmethod
     def for_user(cls, user: UserRecord) -> RequestScope:
         if has_permission(user, Permission.VIEW_ALL_REQUESTS):
             return cls.unrestricted()
-        return cls.owned_by(user.id)
+        return cls.owned_by(user.id, user.allowed_root_folders)
 
     @classmethod
     def for_changes(cls, user: UserRecord) -> RequestScope:
@@ -164,6 +191,7 @@ __all__ = [
     "Permission",
     "Principal",
     "RequestScope",
+    "ScopedRequest",
     "allowed_root_folders",
     "build_service_principal",
     "has_permission",

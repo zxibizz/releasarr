@@ -688,7 +688,7 @@ async def test_moving_carries_a_restricted_callers_folders(api_client: AsyncClie
         MoveLibraryFolderCommand(
             root_folder_path="/Media/TV Shows/",
             allowed_root_folders=["/Media/TV Shows/"],
-            scope=RequestScope.owned_by("user-1"),
+            scope=RequestScope.owned_by("user-1", ["/Media/TV Shows/"]),
         )
     ]
 

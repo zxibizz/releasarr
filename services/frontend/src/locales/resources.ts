@@ -297,7 +297,8 @@ export const resources = {
           canAccessIndexers: 'Can access indexers',
           canAccessLogs: 'Can access logs',
           allowedRootFolders: 'Allowed root folders',
-          allowedRootFoldersHint: 'Leave every folder unchecked for no restriction.',
+          allowedRootFoldersHint:
+            'Leave every folder unchecked for no restriction on where the user may add. Checked folders also open every request in them to the user, to see and change whoever added it; with none checked they see their own requests only (unless they can view all).',
           allowedRootFoldersEmpty: 'No root folders reported by Sonarr or Radarr yet.',
         },
         delete: {
@@ -904,6 +905,7 @@ export const resources = {
         owner: {
           label: 'Owner',
           unowned: 'Unowned',
+          another: 'Another user',
           saved: 'Owner updated',
           saveFailed: 'Could not update the owner',
         },
@@ -1502,7 +1504,8 @@ export const resources = {
           canAccessIndexers: 'Доступ к индексерам',
           canAccessLogs: 'Доступ к логам',
           allowedRootFolders: 'Разрешённые корневые папки',
-          allowedRootFoldersHint: 'Не отмечайте ни одной папки, чтобы снять ограничение.',
+          allowedRootFoldersHint:
+            'Не отмечайте ни одной папки, чтобы не ограничивать, куда пользователь может добавлять. Отмеченные папки ещё и открывают пользователю все запросы в них — смотреть и менять, кто бы их ни добавил; без отмеченных он видит только свои запросы (если не может видеть все).',
           allowedRootFoldersEmpty: 'Sonarr и Radarr пока не сообщили ни одной корневой папки.',
         },
         delete: {
@@ -2149,6 +2152,7 @@ export const resources = {
         owner: {
           label: 'Владелец',
           unowned: 'Без владельца',
+          another: 'Другой пользователь',
           saved: 'Владелец обновлён',
           saveFailed: 'Не удалось обновить владельца',
         },

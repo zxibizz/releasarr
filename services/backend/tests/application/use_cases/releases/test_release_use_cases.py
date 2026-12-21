@@ -189,7 +189,8 @@ class FakeReleaseRepository(UnusedReleaseRepositoryCalls):
         per_page: int,
         status: ReleaseStatus | None,
         request_id: str | None,
-        owner_user_id: str | None = None,
+        visible_to_user_id: str | None = None,
+        visible_root_folders: Sequence[str] = (),
     ) -> tuple[list[ReleaseRecord], int]:
         self.last_list_call = {
             "page": page,

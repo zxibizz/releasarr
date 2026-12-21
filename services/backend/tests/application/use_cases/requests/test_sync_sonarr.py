@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from src.application.interfaces.arr import ArrRootFolder
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
     MediaLocalization,
@@ -72,6 +73,7 @@ class FakeMediaRequestRepository(UnusedMediaRequestCalls, MediaRequestRepository
             updated_at=datetime.now(UTC),
             localizations=data.localizations,
             owner_user_id=data.owner_user_id,
+            root_folder_path=data.root_folder_path,
         )
         self.records[record.id] = record
         return record
@@ -821,3 +823,117 @@ async def test_sync_sonarr_reuses_stored_localizations() -> None:
     season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
     assert season_one is not None
     assert season_one.localizations["eng"].overview == "Stored overview"
+
+
+class FolderSonarrService(FakeSonarrService):
+    """A Sonarr that reports where its series live, and whose folder list may fail."""
+
+    def __init__(self, library: list[SeriesDetails], folders: list[str] | None) -> None:
+        super().__init__(library)
+        self._folders = folders
+
+    async def get_root_folders(self) -> list[ArrRootFolder]:
+        if self._folders is None:
+            raise RuntimeError("Sonarr is not answering")
+        return [ArrRootFolder(path=path) for path in self._folders]
+
+
+def make_housed_series(root: str | None = "/media/TV/") -> SeriesDetails:
+    details = make_series_details()
+    details.path = "/media/TV/Example Show"
+    details.root_folder_path = root
+    return details
+
+
+def make_folder_use_case(
+    repository: FakeMediaRequestRepository, sonarr: FakeSonarrService
+) -> SyncSonarrMediaRequestsUseCase:
+    return SyncSonarrMediaRequestsUseCase(
+        repository=repository,
+        sonarr_service=sonarr,
+        tvdb_service=FakeTvdbService(is_configured=False),
+        recompute_state=make_recompute(repository),
+    )
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_records_the_root_folder_of_created_and_refreshed_requests() -> None:
+    repository = FakeMediaRequestRepository(records=make_existing_records())
+    sonarr = FolderSonarrService([make_housed_series()], ["/media/TV", "/media/Anime"])
+
+    await make_folder_use_case(repository, sonarr).execute()
+
+    season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
+    season_three = await repository.find_by_sonarr(sonarr_series_id=10, season_number=3)
+    assert season_one is not None and season_three is not None
+    # Without the trailing separator, so folders compare by their path alone.
+    assert (season_one.root_folder_path, season_three.root_folder_path) == (
+        "/media/TV",
+        "/media/TV",
+    )
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_follows_a_series_moved_to_another_folder() -> None:
+    records = make_existing_records()
+    records["req-1"].root_folder_path = "/media/TV"
+    repository = FakeMediaRequestRepository(records=records)
+    details = make_housed_series("/media/Anime")
+    details.path = "/media/Anime/Example Show"
+    sonarr = FolderSonarrService([details], ["/media/TV", "/media/Anime"])
+
+    await make_folder_use_case(repository, sonarr).execute()
+
+    season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
+    assert season_one is not None
+    assert season_one.root_folder_path == "/media/Anime"
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_reads_the_folder_from_the_path_when_none_is_reported() -> None:
+    repository = FakeMediaRequestRepository(records=make_existing_records())
+    sonarr = FolderSonarrService([make_housed_series(None)], ["/media/TV/"])
+
+    await make_folder_use_case(repository, sonarr).execute()
+
+    season_three = await repository.find_by_sonarr(sonarr_series_id=10, season_number=3)
+    assert season_three is not None
+    assert season_three.root_folder_path == "/media/TV"
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_keeps_the_folder_it_had_when_the_list_cannot_be_read() -> None:
+    records = make_existing_records()
+    records["req-1"].root_folder_path = "/media/Old"
+    repository = FakeMediaRequestRepository(records=records)
+    sonarr = FolderSonarrService([make_housed_series()], None)
+
+    result = await make_folder_use_case(repository, sonarr).execute()
+
+    assert (result.created, result.updated) == (1, 1)
+    season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
+    assert season_one is not None
+    assert season_one.root_folder_path == "/media/Old"
+    assert all(data.root_folder_path is UNSET for _, data in repository.updated)
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_records_the_folder_when_a_title_is_requested_by_itself() -> None:
+    repository = FakeMediaRequestRepository()
+    sonarr = FolderSonarrService([make_housed_series()], ["/media/TV"])
+
+    ids = await make_folder_use_case(repository, sonarr).sync_series(10, [1, 3])
+
+    assert len(ids) == 2
+    assert {repository.records[request_id].root_folder_path for request_id in ids} == {"/media/TV"}
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_requests_a_title_whose_folder_list_is_unreadable() -> None:
+    repository = FakeMediaRequestRepository()
+    sonarr = FolderSonarrService([make_housed_series()], None)
+
+    ids = await make_folder_use_case(repository, sonarr).sync_series(10, [1])
+
+    # What the series says of itself, as the best there is.
+    assert [repository.records[request_id].root_folder_path for request_id in ids] == ["/media/TV"]

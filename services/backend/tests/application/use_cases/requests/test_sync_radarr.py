@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from src.application.interfaces.arr import ArrRootFolder
 from src.application.interfaces.media_requests import (
     CreateMediaRequestData,
     MediaLocalization,
@@ -66,6 +67,7 @@ class FakeMediaRequestRepository(UnusedMediaRequestCalls, MediaRequestRepository
             updated_at=datetime.now(UTC),
             localizations=data.localizations,
             owner_user_id=data.owner_user_id,
+            root_folder_path=data.root_folder_path,
         )
         self.records[record.id] = record
         return record
@@ -525,3 +527,77 @@ async def test_sync_radarr_reuses_stored_localizations() -> None:
     refreshed = await repository.find_by_radarr(radarr_movie_id=156)
     assert refreshed is not None
     assert refreshed.localizations["eng"].overview == "Stored"
+
+
+class FolderRadarrService(FakeRadarrService):
+    """A Radarr that reports where its movies live, and whose folder list may fail."""
+
+    def __init__(self, library: list[MovieDetails], folders: list[str] | None) -> None:
+        super().__init__(library)
+        self._folders = folders
+
+    async def get_root_folders(self) -> list[ArrRootFolder]:
+        if self._folders is None:
+            raise RuntimeError("Radarr is not answering")
+        return [ArrRootFolder(path=path) for path in self._folders]
+
+
+def make_housed_movie(root: str | None = "/media/Movies/", movie_id: int = 156) -> MovieDetails:
+    movie = make_movie(movie_id)
+    movie.path = "/media/Movies/Arrival (2016)"
+    movie.root_folder_path = root
+    return movie
+
+
+def make_folder_use_case(
+    repository: FakeMediaRequestRepository, radarr: FakeRadarrService
+) -> SyncRadarrMediaRequestsUseCase:
+    return SyncRadarrMediaRequestsUseCase(
+        repository=repository,
+        radarr_service=radarr,
+        tmdb_service=FakeTmdbService(),
+        recompute_state=make_recompute(repository),
+    )
+
+
+@pytest.mark.asyncio
+async def test_sync_radarr_records_the_root_folder_of_created_and_refreshed_requests() -> None:
+    kept = make_record("req-1", 156, MediaRequestStatus.PENDING)
+    repository = FakeMediaRequestRepository(records={"req-1": kept})
+    radarr = FolderRadarrService(
+        [make_housed_movie(), make_housed_movie("/media/4K/", 157)],
+        ["/media/Movies", "/media/4K"],
+    )
+
+    await make_folder_use_case(repository, radarr).execute()
+
+    refreshed = await repository.find_by_radarr(radarr_movie_id=156)
+    created = await repository.find_by_radarr(radarr_movie_id=157)
+    assert refreshed is not None and created is not None
+    assert refreshed.root_folder_path == "/media/Movies"
+    assert created.root_folder_path == "/media/4K"
+
+
+@pytest.mark.asyncio
+async def test_sync_radarr_keeps_the_folder_it_had_when_the_list_cannot_be_read() -> None:
+    record = make_record("req-1", 156, MediaRequestStatus.PENDING)
+    record.root_folder_path = "/media/Old"
+    repository = FakeMediaRequestRepository(records={"req-1": record})
+
+    result = await make_folder_use_case(
+        repository, FolderRadarrService([make_housed_movie()], None)
+    ).execute()
+
+    assert result.updated == 1
+    assert record.root_folder_path == "/media/Old"
+
+
+@pytest.mark.asyncio
+async def test_sync_radarr_records_the_folder_when_a_movie_is_requested_by_itself() -> None:
+    repository = FakeMediaRequestRepository()
+    radarr = FolderRadarrService([make_housed_movie()], ["/media/Movies"])
+
+    request_id = await make_folder_use_case(repository, radarr).sync_movie_by_id(156)
+
+    assert request_id is not None
+    assert repository.records[request_id].root_folder_path == "/media/Movies"

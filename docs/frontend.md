@@ -235,8 +235,9 @@ never sees a link to a page they cannot open.
 
 A request's owner is not enriched server-side into a `{id, username}` object; the UI resolves
 `owner_user_id` against `features/users/queries.ts`'s `useUsersList()` only when the viewer is an
-admin (`RequestOwner` component) — a restricted viewer only ever sees their own requests, so
-their own username from `useAuth()` is enough, with no second fetch.
+admin (`RequestOwner` component) — a restricted viewer cannot list users, so their own username
+from `useAuth()` names their own requests, and a request of somebody else (one in their folders)
+reads "Another user", with no second fetch.
 
 ## i18n
 

@@ -220,9 +220,16 @@ async def test_list_releases_filters_by_owner(
             )
         )
 
-    async def listed(request_id: str | None, owner: str | None) -> tuple[set[str], int]:
+    async def listed(
+        request_id: str | None, owner: str | None, folders: tuple[str, ...] = ()
+    ) -> tuple[set[str], int]:
         releases, total = await repository.list_releases(
-            page=1, per_page=10, status=None, request_id=request_id, owner_user_id=owner
+            page=1,
+            per_page=10,
+            status=None,
+            request_id=request_id,
+            visible_to_user_id=owner,
+            visible_root_folders=folders,
         )
         return {release.id for release in releases}, total
 
@@ -231,6 +238,23 @@ async def test_list_releases_filters_by_owner(
     assert await listed("req-bob", "alice") == (set(), 0)
     assert await listed("req-bob", None) == ({"theirs", "both"}, 2)
     assert (await listed(None, None))[1] == 4
+
+    # A folder opens the requests in it, whoever has them or nobody; whole, not by prefix.
+    async with db_manager.transaction() as session:
+        for request_id, folder in {"req-bob": "/tv", "req-nobody": "/tv shows"}.items():
+            request = await session.get(models.MediaRequest, request_id)
+            assert request is not None
+            request.root_folder_path = folder
+    assert await listed(None, "alice", ("/tv",)) == ({"mine", "both", "theirs"}, 3)
+    assert await listed(None, "alice", ("/tv shows",)) == ({"mine", "both", "nobodys"}, 3)
+    assert await listed(None, "alice", ("/tv", "/tv shows")) == (set(links) | {"nobodys"}, 4)
+    assert await listed(None, "alice", ("/t",)) == ({"mine", "both"}, 2)
+    # One condition on one request: the folder of bob's, with bob's request asked for.
+    assert await listed("req-bob", "alice", ("/tv",)) == ({"theirs", "both"}, 2)
+    assert await listed("req-nobody", "alice", ("/tv",)) == (set(), 0)
+    # Ownerless requests and requests of unknown folder are reached by folder or owner only.
+    assert await listed(None, "carol", ("/tv",)) == ({"theirs", "both"}, 2)
+    assert await listed(None, "carol") == (set(), 0)
 
 
 @pytest.mark.asyncio

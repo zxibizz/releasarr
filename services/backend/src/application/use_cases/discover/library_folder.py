@@ -7,7 +7,10 @@ from dataclasses import dataclass, field
 from loguru._logger import Logger
 
 from src.application.interfaces.arr import ArrRootFolder
-from src.application.interfaces.media_requests import MediaRequestRepository
+from src.application.interfaces.media_requests import (
+    MediaRequestRepository,
+    UpdateMediaRequestData,
+)
 from src.application.interfaces.radarr import RadarrService
 from src.application.interfaces.sonarr import SonarrService
 from src.application.use_cases.auth.permissions import RequestScope
@@ -20,6 +23,7 @@ from src.application.use_cases.discover.exceptions import (
 )
 from src.application.use_cases.discover.series_requests import has_requests_of_others
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
+from src.application.utility.root_folders import normalise_root_folder, root_folder_of
 from src.core.logging import get_logger
 from src.domain.enums import LogComponent, MediaType
 
@@ -33,41 +37,6 @@ class MoveLibraryFolderCommand:
     allowed_root_folders: list[str] | None = None
     # What the caller may change: a series moves with every season it has.
     scope: RequestScope = field(default_factory=RequestScope.unrestricted)
-
-
-def _normalise(path: str) -> str:
-    return path.rstrip("/\\") or path
-
-
-def _configured_root(path: str | None, folders: list[ArrRootFolder]) -> str | None:
-    """The configured root folder ``path`` is, or sits under, spelled as the *arr spells it.
-
-    The *arr reports a root folder with or without a trailing separator depending
-    on how it was entered, and the picker matches the current folder against the
-    configured ones by string, so the answer is always one of theirs.
-    """
-
-    if not path:
-        return None
-    target = _normalise(path)
-    best: str | None = None
-    for folder in folders:
-        root = _normalise(folder.path)
-        if (target == root or target.startswith(f"{root}/")) and (
-            best is None or len(root) > len(_normalise(best))
-        ):
-            best = folder.path
-    return best
-
-
-def root_folder_of(
-    path: str | None, reported_root: str | None, folders: list[ArrRootFolder]
-) -> str | None:
-    """Which root folder a series or movie is in, going by what the *arr says of it."""
-
-    return (
-        _configured_root(reported_root, folders) or _configured_root(path, folders) or reported_root
-    )
 
 
 class _LibraryFolderBase:
@@ -175,7 +144,8 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
             (
                 folder
                 for folder in folders
-                if _normalise(folder.path) == _normalise(command.root_folder_path)
+                if normalise_root_folder(folder.path)
+                == normalise_root_folder(command.root_folder_path)
             ),
             None,
         )
@@ -209,7 +179,29 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
 
         # The *arr rewrites the path before it answers and moves the files
         # behind it, so reading back reports where the title now lives.
-        return await self._describe(media_type, library_id, folders)
+        moved = await self._describe(media_type, library_id, folders)
+        await self._remember_folder(media_type, library_id, moved.root_folder_path)
+        return moved
+
+    async def _remember_folder(
+        self, media_type: MediaType, library_id: int, root_folder: str | None
+    ) -> None:
+        """Keep the new folder on every request of the title: that is what grants access to it."""
+
+        if not root_folder:
+            return
+        if media_type == MediaType.SERIES:
+            records = [
+                record
+                for record in await self._repository.list_sonarr_requests()
+                if record.sonarr_series_id == library_id
+            ]
+        else:
+            movie = await self._repository.find_by_radarr(radarr_movie_id=library_id)
+            records = [] if movie is None else [movie]
+        data = UpdateMediaRequestData(root_folder_path=normalise_root_folder(root_folder))
+        for record in records:
+            await self._repository.update_request(record.id, data)
 
 
 __all__ = [

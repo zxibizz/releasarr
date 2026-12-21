@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 
 from src.application.interfaces.media_requests import MediaLocalization
+from src.application.use_cases.auth.permissions import RequestScope
 from src.application.utility.sentinels import UNSET, _Unset
 from src.domain.enums import MediaRequestStatus, MediaType, RequestSort
 
@@ -18,6 +19,8 @@ class ListRequestsOptions:
     # Set by the route from the caller's scope (or an admin's explicit filter).
     # None means unrestricted, not "owned by nobody".
     owner_user_id: str | None = None
+    # What the caller may see, on top of any ``owner_user_id`` filter.
+    scope: RequestScope = field(default_factory=RequestScope.unrestricted)
     has_warnings: bool | None = None
     # The list page's "active" tab: every status except completed and upcoming,
     # neither of which has work a search could pick up.

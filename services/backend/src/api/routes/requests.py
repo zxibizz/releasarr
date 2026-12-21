@@ -311,18 +311,20 @@ async def list_requests(
             raise api_error(status.HTTP_400_BAD_REQUEST, "invalid_type_filter", str(exc)) from exc
 
     scope = principal.scope
-    if owner is not None and scope.is_restricted:
+    # A restricted caller sees their own requests and those in their folders; the
+    # owner filter can narrow that to their own, never to somebody else's.
+    if owner is not None and scope.is_restricted and owner != scope.owner_user_id:
         raise api_error(
             status.HTTP_403_FORBIDDEN, "forbidden", "You may not filter requests by owner"
         )
-    owner_filter = scope.owner_user_id if scope.is_restricted else owner
 
     options = ListRequestsOptions(
         page=page,
         per_page=per_page,
         status=status_value,
         media_type=media_type,
-        owner_user_id=owner_filter,
+        owner_user_id=owner,
+        scope=scope,
         has_warnings=has_warnings,
         active_only=active_only,
         search=search,

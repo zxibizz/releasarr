@@ -143,14 +143,15 @@ class ReleaseAutoMapper:
         # the caller's season or movie, and is taken for it.
         before = {file.id: file.mapping for file in release.files}
         updates = self._file_matcher.autocomplete(release.files, candidates, air_dates, hints)
-        owners = {request.id: request.owner_user_id for request in candidates}
+        by_id = {request.id: request for request in candidates}
         kept: list[FileMappingUpdateData] = []
         for update in updates:
             mapping = update.mapping
+            target = by_id.get(mapping.request_id) if mapping and mapping.request_id else None
             if (
                 mapping is not None
                 and mapping.request_id is not None
-                and not scope.permits(owners.get(mapping.request_id))
+                and (target is None or not scope.permits(target))
             ):
                 for file in release.files:
                     if file.id == update.file_id:
@@ -310,6 +311,7 @@ class ReleaseAutoMapper:
             radarr_movie_id=record.radarr_movie_id,
             year=record.year,
             owner_user_id=record.owner_user_id,
+            root_folder_path=record.root_folder_path,
             alternate_titles=_alternate_titles(record),
         )
 

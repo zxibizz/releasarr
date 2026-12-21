@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -28,6 +28,7 @@ from src.application.interfaces.releases import (
 from src.application.utility.magnet import parse_magnet
 from src.db.datetimes import as_utc
 from src.db.repository import BaseSqlAlchemyRepository, Filter
+from src.db.request_visibility import visible_requests_clause
 from src.domain import models
 from src.domain.enums import (
     MediaRequestStatus,
@@ -48,7 +49,8 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
         per_page: int,
         status: ReleaseStatus | None,
         request_id: str | None,
-        owner_user_id: str | None = None,
+        visible_to_user_id: str | None = None,
+        visible_root_folders: Sequence[str] = (),
     ) -> tuple[list[ReleaseRecord], int]:
         async with self.db.session() as session:
             filters: list[Filter] = []
@@ -60,8 +62,10 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             request_filters: list[Filter] = []
             if request_id is not None:
                 request_filters.append(models.MediaRequest.id == request_id)
-            if owner_user_id is not None:
-                request_filters.append(models.MediaRequest.owner_user_id == owner_user_id)
+            if visible_to_user_id is not None:
+                request_filters.append(
+                    visible_requests_clause(visible_to_user_id, visible_root_folders)
+                )
             if request_filters:
                 filters.append(models.Release.requests.any(and_(*request_filters)))
 
@@ -523,6 +527,7 @@ class SqlAlchemyReleaseRepository(BaseSqlAlchemyRepository, ReleaseRepository):
             radarr_movie_id=request.radarr_movie_id,
             year=request.year,
             owner_user_id=request.owner_user_id,
+            root_folder_path=request.root_folder_path,
             alternate_titles=alternate_titles,
         )
 

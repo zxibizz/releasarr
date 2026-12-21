@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from typing import Any
 
@@ -20,6 +21,7 @@ from src.application.interfaces.media_requests import (
 from src.application.utility.sentinels import UNSET
 from src.db.datetimes import as_utc
 from src.db.repository import BaseSqlAlchemyRepository, Filter
+from src.db.request_visibility import visible_requests_clause
 from src.domain import models
 from src.domain.enums import MediaRequestStatus, MediaType, RequestSort
 
@@ -66,6 +68,8 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
         status: MediaRequestStatus | None,
         media_type: MediaType | None,
         owner_user_id: str | None = None,
+        visible_to_user_id: str | None = None,
+        visible_root_folders: Sequence[str] = (),
         has_warnings: bool | None = None,
         active_only: bool = False,
         search: str | None = None,
@@ -85,6 +89,8 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
                 filters.append(models.MediaRequest.media_type == media_type)
             if owner_user_id is not None:
                 filters.append(models.MediaRequest.owner_user_id == owner_user_id)
+            if visible_to_user_id is not None:
+                filters.append(visible_requests_clause(visible_to_user_id, visible_root_folders))
             if has_warnings is not None:
                 warning_exists = exists().where(
                     models.RequestWarning.request_id == models.MediaRequest.id
@@ -129,6 +135,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
                 radarr_movie_id=data.radarr_movie_id,
                 exported_at=data.exported_at,
                 owner_user_id=data.owner_user_id,
+                root_folder_path=data.root_folder_path,
                 newest_release_published_at=data.newest_release_published_at,
             )
             session.add(request)
@@ -276,6 +283,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             radarr_movie_id=request.radarr_movie_id,
             exported_at=request.exported_at,
             owner_user_id=request.owner_user_id,
+            root_folder_path=request.root_folder_path,
             created_at=request.created_at,
             updated_at=request.updated_at,
             newest_release_published_at=as_utc(request.newest_release_published_at),

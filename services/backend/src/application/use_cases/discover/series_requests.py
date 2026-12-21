@@ -45,7 +45,7 @@ async def has_requests_of_others(
     if not scope.is_restricted:
         return False
     if any(
-        record.sonarr_series_id == series_id and not scope.permits(record.owner_user_id)
+        record.sonarr_series_id == series_id and not scope.permits(record)
         for record in await repository.list_sonarr_requests()
     ):
         return True
