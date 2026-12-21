@@ -554,7 +554,7 @@ class FakeMediaRequestRepository(MediaRequestRepository):
             **{
                 field.name: getattr(data, field.name)
                 for field in fields(MediaRequestRecord)
-                if field.name not in {"created_at", "updated_at"}
+                if field.name not in {"created_at", "updated_at", "owner_name"}
             },
             created_at=now,
             updated_at=now,
