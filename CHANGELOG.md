@@ -27,6 +27,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The users form says what the folders open, and a request of another user in the viewer's folder
   reads "Another user" instead of "Unowned".
 
+### Fixed
+
+- **Automapping and the export do not follow a user's folders to other people's requests.** A pack
+  grabbed for one season of the user's own no longer imports its other seasons into the requests of
+  other people in their folders: without a person at hand, the folders open only the requests the
+  release is bound to (picked at the grab, or mapped to by hand), read before the pass runs. A
+  disabled user has no folders. Calls made by a person are as before.
+- **A sync no longer puts back the folder a title was moved out of.** Both syncs read the folders
+  of the requests before the library and write a folder only if it is still what they read, so a
+  move made while a sync ran stays. A move made directly in Sonarr or Radarr is picked up by the
+  next sync.
+- **A move the *arr took is kept when reading it back fails**: the requests get the new folder, and
+  the call still reports the failure.
+- A user's folder list is compared with the trailing separator ignored when moving a title, as
+  everywhere else.
+
 ## [0.20.0] - 2026-12-18
 
 ### Added

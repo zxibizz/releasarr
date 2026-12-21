@@ -152,15 +152,26 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
         if target is None or not target.accessible:
             raise InvalidRootFolderError(command.root_folder_path)
 
-        allowed = command.allowed_root_folders
-        if allowed is not None and target.path not in allowed:
+        # Compared as RequestScope does, without trailing separators.
+        allowed = (
+            None
+            if command.allowed_root_folders is None
+            else {normalise_root_folder(folder) for folder in command.allowed_root_folders}
+        )
+        target_folder = normalise_root_folder(target.path)
+        if allowed is not None and target_folder not in allowed:
             raise DisallowedRootFolderError(target.path)
 
         current = await self._describe(media_type, library_id, folders)
-        if allowed is not None and current.root_folder_path not in allowed:
+        current_folder = (
+            None
+            if current.root_folder_path is None
+            else normalise_root_folder(current.root_folder_path)
+        )
+        if allowed is not None and current_folder not in allowed:
             raise DisallowedRootFolderError(current.root_folder_path or current.path or "")
 
-        if current.root_folder_path == target.path:
+        if current_folder == target_folder:
             return current
 
         if media_type == MediaType.SERIES:
@@ -178,8 +189,14 @@ class MoveLibraryFolderUseCase(_LibraryFolderBase):
         )
 
         # The *arr rewrites the path before it answers and moves the files
-        # behind it, so reading back reports where the title now lives.
-        moved = await self._describe(media_type, library_id, folders)
+        # behind it, so reading back reports where the title now lives. Should the
+        # reading fail, the move was accepted all the same: the target is where the
+        # requests are put, and the failure still goes to the caller.
+        try:
+            moved = await self._describe(media_type, library_id, folders)
+        except Exception:
+            await self._remember_folder(media_type, library_id, target.path)
+            raise
         await self._remember_folder(media_type, library_id, moved.root_folder_path)
         return moved
 

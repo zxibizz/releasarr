@@ -98,6 +98,19 @@ class FakeMediaRequestRepository(UnusedMediaRequestCalls, MediaRequestRepository
         record.updated_at = datetime.now(UTC)
         return record
 
+    async def set_root_folder_if_unchanged(
+        self,
+        request_id: str,
+        *,
+        expected: str | None,
+        root_folder_path: str | None,
+    ) -> bool:
+        record = self.records.get(request_id)
+        if record is None or record.root_folder_path != expected:
+            return False
+        record.root_folder_path = root_folder_path
+        return True
+
     async def delete_request(self, request_id: str) -> bool:
         return self.records.pop(request_id, None) is not None
 
@@ -937,3 +950,70 @@ async def test_sync_sonarr_requests_a_title_whose_folder_list_is_unreadable() ->
 
     # What the series says of itself, as the best there is.
     assert [repository.records[request_id].root_folder_path for request_id in ids] == ["/media/TV"]
+
+
+class MovedWhileReadSonarr(FolderSonarrService):
+    """A Sonarr that is moved in releasarr between being asked and answering.
+
+    The answer still says where the series was when the sweep started to read.
+    """
+
+    def __init__(
+        self,
+        library: list[SeriesDetails],
+        folders: list[str] | None,
+        repository: FakeMediaRequestRepository,
+        moved_to: str,
+    ) -> None:
+        super().__init__(library, folders)
+        self._repository = repository
+        self._moved_to = moved_to
+
+    def _move(self) -> None:
+        for record in self._repository.records.values():
+            if record.sonarr_series_id == 10:
+                record.root_folder_path = self._moved_to
+
+    async def list_series(self) -> list[SeriesDetails]:
+        library = await super().list_series()
+        self._move()
+        return library
+
+    async def get_series(self, series_id: int) -> SeriesDetails:
+        details = await super().get_series(series_id)
+        self._move()
+        return details
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_keeps_the_folder_of_a_series_moved_while_the_sweep_read() -> None:
+    records = make_existing_records()
+    records["req-1"].root_folder_path = "/media/TV"
+    repository = FakeMediaRequestRepository(records=records)
+    sonarr = MovedWhileReadSonarr(
+        [make_housed_series()], ["/media/TV", "/media/Anime"], repository, "/media/Anime"
+    )
+
+    await make_folder_use_case(repository, sonarr).execute()
+
+    season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
+    assert season_one is not None
+    # Everything else is refreshed all the same.
+    assert season_one.title == "Example Show - Season 1"
+    assert season_one.root_folder_path == "/media/Anime"
+
+
+@pytest.mark.asyncio
+async def test_sync_sonarr_keeps_the_folder_of_a_title_moved_while_it_was_requested() -> None:
+    records = make_existing_records()
+    records["req-1"].root_folder_path = "/media/TV"
+    repository = FakeMediaRequestRepository(records=records)
+    sonarr = MovedWhileReadSonarr(
+        [make_housed_series()], ["/media/TV", "/media/Anime"], repository, "/media/Anime"
+    )
+
+    await make_folder_use_case(repository, sonarr).sync_series(10, [1, 3])
+
+    season_one = await repository.find_by_sonarr(sonarr_series_id=10, season_number=1)
+    assert season_one is not None
+    assert season_one.root_folder_path == "/media/Anime"

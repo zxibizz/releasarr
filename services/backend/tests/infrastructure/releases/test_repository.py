@@ -347,6 +347,55 @@ async def test_update_file_mappings_updates_existing_file(
 
 
 @pytest.mark.asyncio
+async def test_mapping_a_file_by_hand_binds_the_release_to_the_request(
+    repository: SqlAlchemyReleaseRepository,
+    db_manager: DBManager,
+    seed_requests: Callable[[list[str]], Awaitable[None]],
+) -> None:
+    """What the folder of whoever grabbed a release opens without a person is this binding."""
+
+    await seed_requests(["req-1", "req-2"])
+    await repository.create_release(
+        CreateReleaseData(
+            magnet_link="magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12",
+            request_ids=["req-1"],
+            name="Pack",
+            id="rel-1",
+            source="TestIndexer",
+            quality="1080p",
+        )
+    )
+    async with db_manager.transaction() as session:
+        release = await session.get(models.Release, "rel-1")
+        assert release is not None
+        session.add(
+            models.ReleaseFile(
+                id="file-1", release_id="rel-1", name="f.mkv", size_bytes=1, path="/d/f.mkv"
+            )
+        )
+
+    await repository.update_file_mappings(
+        "rel-1",
+        [
+            FileMappingUpdateData(
+                file_id="file-1",
+                mapping=ReleaseFileMapping(
+                    mapping_type=MediaType.MOVIE,
+                    request_id="req-2",
+                    request_title="Example",
+                    season=None,
+                    episode=None,
+                ),
+            )
+        ],
+    )
+
+    refreshed = await repository.get_release("rel-1")
+    assert refreshed is not None
+    assert set(refreshed.request_ids) == {"req-1", "req-2"}
+
+
+@pytest.mark.asyncio
 async def test_update_file_mappings_ignores_a_file_until_it_is_mapped(
     repository: SqlAlchemyReleaseRepository,
     db_manager: DBManager,

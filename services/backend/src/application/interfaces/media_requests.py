@@ -160,6 +160,18 @@ class MediaRequestRepository(Protocol):
     ) -> MediaRequestRecord | None:
         """Update an existing media request and return the new state."""
 
+    async def set_root_folder_if_unchanged(
+        self,
+        request_id: str,
+        *,
+        expected: str | None,
+        root_folder_path: str | None,
+    ) -> bool:
+        """Set the folder only if it is still ``expected``; True if it was set.
+
+        The check is part of the write, so a folder changed in between is kept.
+        """
+
     async def delete_request(self, request_id: str) -> bool:
         """Remove a media request. Returns True if a row was deleted."""
 

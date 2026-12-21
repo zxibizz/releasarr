@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, exists, select
+from sqlalchemy import ColumnElement, Select, exists, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -192,6 +192,24 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             await self._flush_unique(session, request)
             await session.refresh(request)
             return self._to_record(request)
+
+    async def set_root_folder_if_unchanged(
+        self,
+        request_id: str,
+        *,
+        expected: str | None,
+        root_folder_path: str | None,
+    ) -> bool:
+        async with self.db.transaction() as session:
+            result = await session.execute(
+                update(models.MediaRequest)
+                .where(
+                    models.MediaRequest.id == request_id,
+                    models.MediaRequest.root_folder_path.is_not_distinct_from(expected),
+                )
+                .values(root_folder_path=root_folder_path)
+            )
+            return bool(getattr(result, "rowcount", 0))
 
     async def delete_request(self, request_id: str) -> bool:
         async with self.db.transaction() as session:

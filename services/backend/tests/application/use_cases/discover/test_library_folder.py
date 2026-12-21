@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from src.application.interfaces.arr import ArrRootFolder
+from src.application.interfaces.sonarr import SeriesDetails
 from src.application.use_cases.discover.exceptions import (
     DisallowedRootFolderError,
     InvalidRootFolderError,
@@ -266,3 +267,70 @@ async def test_a_refused_move_leaves_the_folder_of_the_requests_alone() -> None:
         )
 
     assert repository.records["req-1"].root_folder_path == "/Media/TV Shows"
+
+
+class SonarrFailingAfterMove(FakeSonarrService):
+    """A Sonarr that takes the move and then cannot be read."""
+
+    async def get_series(self, series_id: int) -> SeriesDetails:
+        if self.moved:
+            raise RuntimeError("Sonarr is not answering")
+        return await super().get_series(series_id)
+
+
+@pytest.mark.asyncio
+async def test_a_move_the_arr_took_is_remembered_when_reading_it_back_fails() -> None:
+    details = make_series_details(12)
+    details.path = "/Media/TV Shows/Example Show"
+    sonarr = SonarrFailingAfterMove(catalogue={12: details}, root_folders=list(SERIES_FOLDERS))
+    repository = series_repository()
+
+    with pytest.raises(RuntimeError, match="not answering"):
+        await build_move(repository, sonarr).execute(
+            "req-1", MoveLibraryFolderCommand(root_folder_path="/Media/Anime Series/")
+        )
+
+    assert sonarr.moved == [(12, "/Media/Anime Series/")]
+    # Without the trailing separator, as every stored folder is.
+    assert repository.records["req-1"].root_folder_path == "/Media/Anime Series"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "allowed",
+    [
+        ["/Media/TV Shows", "/Media/Anime Series"],
+        ["/Media/TV Shows/", "/Media/Anime Series/"],
+        ["/Media/TV Shows//", "/Media/Anime Series"],
+    ],
+)
+async def test_a_folder_is_allowed_whether_or_not_it_is_spelled_with_a_trailing_slash(
+    allowed: list[str],
+) -> None:
+    sonarr = series_sonarr()
+
+    await build_move(series_repository(), sonarr).execute(
+        "req-1",
+        MoveLibraryFolderCommand(
+            root_folder_path="/Media/Anime Series", allowed_root_folders=allowed
+        ),
+    )
+
+    assert sonarr.moved == [(12, "/Media/Anime Series/")]
+
+
+@pytest.mark.asyncio
+async def test_a_title_in_a_folder_allowed_without_the_slash_is_not_moved_to_the_same_folder() -> (
+    None
+):
+    sonarr = series_sonarr()
+
+    result = await build_move(series_repository(), sonarr).execute(
+        "req-1",
+        MoveLibraryFolderCommand(
+            root_folder_path="/Media/TV Shows", allowed_root_folders=["/Media/TV Shows"]
+        ),
+    )
+
+    assert sonarr.moved == []
+    assert result.root_folder_path == "/Media/TV Shows/"

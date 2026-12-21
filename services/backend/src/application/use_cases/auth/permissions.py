@@ -53,6 +53,9 @@ class ScopedRequest(Protocol):
     """What a scope looks at in a request: who it belongs to and where its title lives."""
 
     @property
+    def id(self) -> str: ...
+
+    @property
     def owner_user_id(self) -> str | None: ...
 
     @property
@@ -69,19 +72,36 @@ class RequestScope:
     owner at all. ``root_folders`` is kept without trailing separators and widens
     a restricted scope only; a request whose folder is not known is reached by its
     owner alone.
+
+    ``folder_request_ids`` set narrows the folders further: they then open only the
+    requests with those ids, and the owner's own requests stay open all the same.
+    It is for the passes that run without a person, which have nobody to say that a
+    request in someone's folder is one they mean.
     """
 
     owner_user_id: str | None = None
     root_folders: tuple[str, ...] = ()
+    folder_request_ids: frozenset[str] | None = None
 
     @classmethod
     def unrestricted(cls) -> RequestScope:
         return cls(owner_user_id=None)
 
     @classmethod
-    def owned_by(cls, user_id: str, root_folders: Iterable[str] = ()) -> RequestScope:
+    def owned_by(
+        cls,
+        user_id: str,
+        root_folders: Iterable[str] = (),
+        folder_request_ids: Iterable[str] | None = None,
+    ) -> RequestScope:
         folders = {normalise_root_folder(folder) for folder in root_folders if folder}
-        return cls(owner_user_id=user_id, root_folders=tuple(sorted(folders)))
+        return cls(
+            owner_user_id=user_id,
+            root_folders=tuple(sorted(folders)),
+            folder_request_ids=None
+            if folder_request_ids is None
+            else frozenset(folder_request_ids),
+        )
 
     @property
     def is_restricted(self) -> bool:
@@ -97,6 +117,8 @@ class RequestScope:
             return True
         if request.owner_user_id == self.owner_user_id:
             return True
+        if self.folder_request_ids is not None and request.id not in self.folder_request_ids:
+            return False
         folder = request.root_folder_path
         return folder is not None and normalise_root_folder(folder) in self.root_folders
 

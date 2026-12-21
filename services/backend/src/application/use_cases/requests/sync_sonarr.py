@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 from uuid import uuid4
@@ -69,6 +69,10 @@ class SyncSonarrMediaRequestsUseCase:
 
         result = SyncSonarrResult()
         self._metadata_cache.clear()
+        # Read ahead of the library: a title moved while this sweep runs is then
+        # seen to have moved, and keeps the folder it was moved to.
+        existing = await self._repository.list_sonarr_requests()
+        folders_before = {record.id: record.root_folder_path for record in existing}
         library = await self._sonarr.list_series()
         root_folders = await self._read_root_folders()
 
@@ -86,7 +90,6 @@ class SyncSonarrMediaRequestsUseCase:
                 if season.monitored:
                     wanted[(details.id, season.season_number)] = details
 
-        existing = await self._repository.list_sonarr_requests()
         existing_keys = {
             (record.sonarr_series_id, record.season_number): record
             for record in existing
@@ -139,6 +142,7 @@ class SyncSonarrMediaRequestsUseCase:
                 owner_user_id=series_owners.get(series_id),
                 verdicts=verdicts,
                 root_folders=root_folders,
+                folders_before=folders_before,
             )
             if outcome == "created":
                 result.created += 1
@@ -174,6 +178,13 @@ class SyncSonarrMediaRequestsUseCase:
         """
 
         self._metadata_cache.clear()
+        folders_before: dict[str, str | None] = {}
+        for season_number in set(season_numbers):
+            before = await self._repository.find_by_sonarr(
+                sonarr_series_id=series_id, season_number=season_number
+            )
+            if before is not None:
+                folders_before[before.id] = before.root_folder_path
         details = await self._sonarr.get_series(series_id)
         root_folders = await self._read_root_folders()
 
@@ -185,6 +196,7 @@ class SyncSonarrMediaRequestsUseCase:
                 owner_user_id=owner_user_id,
                 asked_by=scope,
                 root_folders=root_folders,
+                folders_before=folders_before,
             )
             record = await self._repository.find_by_sonarr(
                 sonarr_series_id=series_id,
@@ -203,11 +215,14 @@ class SyncSonarrMediaRequestsUseCase:
         verdicts: dict[str, ArrCompletion] | None = None,
         asked_by: RequestScope | None = None,
         root_folders: list[ArrRootFolder] | None = None,
+        folders_before: Mapping[str, str | None] | None = None,
     ) -> str:
         """Create or update a Sonarr-backed request for a specific season.
 
         ``root_folders`` is Sonarr's configured list, or None when it could not be
-        read: a request then keeps the folder it had.
+        read: a request then keeps the folder it had. So does one that is not in
+        ``folders_before``, the folders requests had before Sonarr was read, and one
+        whose folder is no longer what was read there: the title was moved since.
         """
 
         existing = await self._repository.find_by_sonarr(
@@ -311,11 +326,17 @@ class SyncSonarrMediaRequestsUseCase:
             sonarr_series_id=details.id,
             localizations=localizations,
         )
-        if root_folders is not None:
-            update.root_folder_path = root_folder
         if asked_by is not None and reopens(existing, asked_by):
             update.status = MediaRequestStatus.PENDING
         await self._repository.update_request(existing.id, update)
+        if (
+            root_folders is not None
+            and folders_before is not None
+            and existing.id in folders_before
+        ):
+            await self._repository.set_root_folder_if_unchanged(
+                existing.id, expected=folders_before[existing.id], root_folder_path=root_folder
+            )
         self._logger.debug(
             "Updated media request for Sonarr season",
             request_id=existing.id,

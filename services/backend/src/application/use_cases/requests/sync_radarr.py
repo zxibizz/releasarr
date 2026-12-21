@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 from uuid import uuid4
@@ -69,11 +69,14 @@ class SyncRadarrMediaRequestsUseCase:
 
         result = SyncRadarrResult()
         self._metadata_cache.clear()
+        # Read ahead of the library: a title moved while this sweep runs is then
+        # seen to have moved, and keeps the folder it was moved to.
+        existing = await self._repository.list_radarr_requests()
+        folders_before = {record.id: record.root_folder_path for record in existing}
         library = await self._radarr.list_movies()
         root_folders = await self._read_root_folders()
         wanted = {movie.id: movie for movie in library if movie.monitored}
 
-        existing = await self._repository.list_radarr_requests()
         existing_ids = {
             record.radarr_movie_id: record
             for record in existing
@@ -106,7 +109,12 @@ class SyncRadarrMediaRequestsUseCase:
         verdicts: dict[str, ArrCompletion] = {}
 
         for movie in wanted.values():
-            outcome = await self._sync_movie(movie, verdicts=verdicts, root_folders=root_folders)
+            outcome = await self._sync_movie(
+                movie,
+                verdicts=verdicts,
+                root_folders=root_folders,
+                folders_before=folders_before,
+            )
             if outcome == "created":
                 result.created += 1
             elif outcome == "updated":
@@ -139,10 +147,16 @@ class SyncRadarrMediaRequestsUseCase:
         """
 
         self._metadata_cache.clear()
+        before = await self._repository.find_by_radarr(radarr_movie_id=movie_id)
+        folders_before = {} if before is None else {before.id: before.root_folder_path}
         details = await self._radarr.get_movie(movie_id)
         root_folders = await self._read_root_folders()
         await self._sync_movie(
-            details, owner_user_id=owner_user_id, asked_by=scope, root_folders=root_folders
+            details,
+            owner_user_id=owner_user_id,
+            asked_by=scope,
+            root_folders=root_folders,
+            folders_before=folders_before,
         )
 
         record = await self._repository.find_by_radarr(radarr_movie_id=movie_id)
@@ -156,11 +170,14 @@ class SyncRadarrMediaRequestsUseCase:
         verdicts: dict[str, ArrCompletion] | None = None,
         asked_by: RequestScope | None = None,
         root_folders: list[ArrRootFolder] | None = None,
+        folders_before: Mapping[str, str | None] | None = None,
     ) -> str:
         """Create or update a Radarr-backed request for a single movie.
 
         ``root_folders`` is Radarr's configured list, or None when it could not be
-        read: a request then keeps the folder it had.
+        read: a request then keeps the folder it had. So does one that is not in
+        ``folders_before``, the folders requests had before Radarr was read, and one
+        whose folder is no longer what was read there: the title was moved since.
         """
 
         existing = await self._repository.find_by_radarr(radarr_movie_id=details.id)
@@ -240,11 +257,17 @@ class SyncRadarrMediaRequestsUseCase:
             radarr_movie_id=details.id,
             localizations=localizations,
         )
-        if root_folders is not None:
-            update.root_folder_path = root_folder
         if asked_by is not None and reopens(existing, asked_by):
             update.status = MediaRequestStatus.PENDING
         await self._repository.update_request(existing.id, update)
+        if (
+            root_folders is not None
+            and folders_before is not None
+            and existing.id in folders_before
+        ):
+            await self._repository.set_root_folder_if_unchanged(
+                existing.id, expected=folders_before[existing.id], root_folder_path=root_folder
+            )
         self._logger.debug(
             "Updated media request for Radarr movie",
             request_id=existing.id,

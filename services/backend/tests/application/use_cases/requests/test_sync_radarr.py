@@ -92,6 +92,19 @@ class FakeMediaRequestRepository(UnusedMediaRequestCalls, MediaRequestRepository
         record.updated_at = datetime.now(UTC)
         return record
 
+    async def set_root_folder_if_unchanged(
+        self,
+        request_id: str,
+        *,
+        expected: str | None,
+        root_folder_path: str | None,
+    ) -> bool:
+        record = self.records.get(request_id)
+        if record is None or record.root_folder_path != expected:
+            return False
+        record.root_folder_path = root_folder_path
+        return True
+
     async def delete_request(self, request_id: str) -> bool:
         return self.records.pop(request_id, None) is not None
 
@@ -601,3 +614,62 @@ async def test_sync_radarr_records_the_folder_when_a_movie_is_requested_by_itsel
 
     assert request_id is not None
     assert repository.records[request_id].root_folder_path == "/media/Movies"
+
+
+class MovedWhileReadRadarr(FolderRadarrService):
+    """A Radarr that is moved in releasarr between being asked and answering."""
+
+    def __init__(
+        self,
+        library: list[MovieDetails],
+        folders: list[str] | None,
+        repository: FakeMediaRequestRepository,
+        moved_to: str,
+    ) -> None:
+        super().__init__(library, folders)
+        self._repository = repository
+        self._moved_to = moved_to
+
+    def _move(self) -> None:
+        for record in self._repository.records.values():
+            if record.radarr_movie_id == 156:
+                record.root_folder_path = self._moved_to
+
+    async def list_movies(self) -> list[MovieDetails]:
+        library = await super().list_movies()
+        self._move()
+        return library
+
+    async def get_movie(self, movie_id: int) -> MovieDetails:
+        movie = await super().get_movie(movie_id)
+        self._move()
+        return movie
+
+
+@pytest.mark.asyncio
+async def test_sync_radarr_keeps_the_folder_of_a_movie_moved_while_the_sweep_read() -> None:
+    record = make_record("req-1", 156, MediaRequestStatus.PENDING)
+    record.root_folder_path = "/media/Movies"
+    repository = FakeMediaRequestRepository(records={"req-1": record})
+    radarr = MovedWhileReadRadarr(
+        [make_housed_movie()], ["/media/Movies", "/media/4K"], repository, "/media/4K"
+    )
+
+    result = await make_folder_use_case(repository, radarr).execute()
+
+    assert result.updated == 1
+    assert record.root_folder_path == "/media/4K"
+
+
+@pytest.mark.asyncio
+async def test_sync_radarr_keeps_the_folder_of_a_movie_moved_while_it_was_requested() -> None:
+    record = make_record("req-1", 156, MediaRequestStatus.PENDING)
+    record.root_folder_path = "/media/Movies"
+    repository = FakeMediaRequestRepository(records={"req-1": record})
+    radarr = MovedWhileReadRadarr(
+        [make_housed_movie()], ["/media/Movies", "/media/4K"], repository, "/media/4K"
+    )
+
+    await make_folder_use_case(repository, radarr).sync_movie_by_id(156)
+
+    assert record.root_folder_path == "/media/4K"

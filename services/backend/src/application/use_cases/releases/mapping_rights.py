@@ -27,17 +27,30 @@ class GrabberScopes:
     async def of(self, release: ReleaseRecord) -> RequestScope:
         """The scope of whoever grabbed the release, as it is now.
 
-        A release from before that was recorded counts as an unrestricted user's:
-        no one can make another such release, so a restricted user gains nothing.
-        A deleted user keeps the scope of one, which covers none of the requests
-        they leave behind.
+        Their folders open only the requests the release is already bound to, those
+        picked when it was grabbed or mapped to by hand: nobody is at hand to say
+        that another request in the folder is one the release is meant for, and a
+        pack grabbed for a season of their own carries the others too. Their own
+        requests are open as ever. Read before a pass maps anything, so that the
+        pass cannot open the next request for itself.
+
+        A release from before the grabber was recorded counts as an unrestricted
+        user's: no one can make another such release, so a restricted user gains
+        nothing. A deleted user keeps the scope of one, which covers none of the
+        requests they leave behind, and a disabled one has no folders.
         """
 
         user_id = release.grabbed_by_user_id
         if user_id is None or user_id == SERVICE_PRINCIPAL_USER_ID:
             return RequestScope.unrestricted()
         user = await self._users.get_user(user_id)
-        return RequestScope.owned_by(user_id) if user is None else RequestScope.for_changes(user)
+        if user is None:
+            return RequestScope.owned_by(user_id)
+        scope = RequestScope.for_changes(user)
+        if not scope.is_restricted:
+            return scope
+        folders = scope.root_folders if user.is_active else ()
+        return RequestScope.owned_by(user_id, folders, folder_request_ids=release.request_ids)
 
 
 def may_map(

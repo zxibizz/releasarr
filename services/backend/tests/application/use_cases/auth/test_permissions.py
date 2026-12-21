@@ -139,3 +139,19 @@ def test_the_scope_for_changes_carries_the_folders_too() -> None:
     scope = RequestScope.for_changes(_make_user(allowed_root_folders=["/Media/TV"]))
 
     assert scope.permits(_Req("someone-else", "/Media/TV"))
+
+
+def test_folders_open_only_the_requests_a_scope_is_narrowed_to() -> None:
+    scope = RequestScope.owned_by("u1", ["/Media/TV/"], folder_request_ids=["bound"])
+
+    class _Request:
+        def __init__(self, request_id: str, owner: str | None, folder: str | None) -> None:
+            self.id = request_id
+            self.owner_user_id = owner
+            self.root_folder_path = folder
+
+    assert scope.permits(_Request("bound", "u2", "/Media/TV"))
+    assert not scope.permits(_Request("other", "u2", "/Media/TV"))
+    assert scope.permits(_Request("other", "u1", "/Media/Anime"))
+    # Narrowing is no widening: a bound request outside the folders is still out.
+    assert not scope.permits(_Request("bound", "u2", "/Media/Anime"))

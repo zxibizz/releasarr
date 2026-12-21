@@ -242,6 +242,15 @@ class UnusedMediaRequestCalls:
     ) -> MediaRequestRecord | None:
         raise NotImplementedError
 
+    async def set_root_folder_if_unchanged(
+        self,
+        request_id: str,
+        *,
+        expected: str | None,
+        root_folder_path: str | None,
+    ) -> bool:
+        raise NotImplementedError
+
     async def delete_request(self, request_id: str) -> bool:
         raise NotImplementedError
 

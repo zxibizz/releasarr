@@ -134,8 +134,13 @@ below.
 trailing separator, as the last Sonarr/Radarr sync saw it (`root_folder_of` in
 `application/utility/root_folders.py`, against the root folder list the *arr reports, read once per
 sweep). Both syncs write it, the full sweep and the add-one-title path alike, and moving a title
-(`PUT /requests/{id}/library-folder`) writes it on every request of the series. A list that cannot
-be read leaves the stored value alone and does not fail the sync. NULL means unknown. It is
+(`PUT /requests/{id}/library-folder`) writes it on every request of the series, the new folder
+too when the *arr took the move and reading it back failed. A list that cannot be read leaves the
+stored value alone and does not fail the sync. A sync reads the folders of the requests before it
+reads the library and writes a folder only if it is still what was read
+(`set_root_folder_if_unchanged`, a condition of the UPDATE itself), so a title moved while the
+sync ran keeps the folder it was moved to. A move made in Sonarr or Radarr itself is thus seen from
+the next sync on. NULL means unknown. It is
 read-only for clients: create and update do not take it, so a caller cannot put a request into a
 folder (or onto someone else's Sonarr/Radarr id) to reach what is in it.
 
@@ -383,7 +388,13 @@ so no caller can check the owner and forget the folder. The same rule is `visibl
 (`db/request_visibility.py`) in SQL: `list_requests` and `list_releases` take it as
 `visible_to_user_id` + `visible_root_folders`, so totals and pages count only what is visible, and
 `RequestAccess` (`application/use_cases/requests/access.py`) checks it for a single resource.
-A deleted user (`GrabberScopes`) has no folders. `GET /requests?owner=` takes the caller's own id
+A deleted user (`GrabberScopes`) has no folders, nor has a disabled one. For the passes that run
+without a person (automapping and the export, through `GrabberScopes.of(release)`) the folders
+open only the requests the release is already bound to (`release.requests`, picked at the grab or
+bound by a hand mapping; `RequestScope.folder_request_ids`), read before the pass maps anything:
+a pack grabbed for one season does not take the folder's other seasons along. The grabber's own
+requests, an admin, the service key and a release with no recorded grabber are as before, and calls
+with a person's `principal.scope` are not narrowed. `GET /requests?owner=` takes the caller's own id
 from a restricted user (narrowing to their own) and answers 403 for any other.
 An out-of-scope request 404s rather than 403s — a 403 would confirm the row exists.
 
