@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-21
+
+### Changed
+
+- **A user with no media folders set reaches every request.** An empty `allowed_root_folders` always
+  let the user add to any folder, and now it opens the requests in all of them as well: such a user
+  sees, changes and deletes any request, as an admin does. Set folders on the users who should be
+  limited to them. Without a person at hand (automapping, the export) the rule stays narrow: only the
+  user's own requests and the ones their release is already mapped to.
+
 ## [0.21.0] - 2026-12-21
 
 ### Added
@@ -473,7 +483,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/zxibizz/releasarr/releases/tag/v0.21.1
 [0.21.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.21.0
 [0.20.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.20.0
 [0.19.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.19.0
