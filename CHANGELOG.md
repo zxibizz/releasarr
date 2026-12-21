@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-21
+
 ### Added
 
 - **A user's media folders open the requests in them.** Until now a user without "view all requests"
@@ -471,7 +473,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.21.0
 [0.20.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.20.0
 [0.19.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.19.0
 [0.18.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.18.0
