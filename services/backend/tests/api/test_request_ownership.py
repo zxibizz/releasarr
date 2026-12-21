@@ -342,8 +342,10 @@ async def world(db_manager: DBManager, api_client: AsyncClient, tmp_path: Path) 
     movie = MovieLookup(
         tmdb_id=MOVIE_TMDB_ID, title="Example Movie", year=2021, existing_movie_id=MOVIE_ID
     )
+    movie_details = make_movie_details(MOVIE_ID, has_file=True)
+    movie_details.root_folder_path, movie_details.path = "/movies", "/movies/Example Movie"
     services.radarr = FakeRadarrService(
-        catalogue={MOVIE_ID: make_movie_details(MOVIE_ID, has_file=True)},
+        catalogue={MOVIE_ID: movie_details},
         lookups={MOVIE_TMDB_ID: movie},
         search_results=[movie],
     )
@@ -365,6 +367,11 @@ async def world(db_manager: DBManager, api_client: AsyncClient, tmp_path: Path) 
                 password_hash="unused",
                 role=UserRole.ADMIN if user == "admin" else UserRole.USER,
                 can_view_all_requests=user == "viewer",
+                # Folders set, or every request would be open; these hold none of them,
+                # as the folder of a request is not known here unless a test tells it.
+                allowed_root_folders=(
+                    [] if user in ("admin", "viewer") else ["/tv", "/movies", "/anime"]
+                ),
             )
         )
     for season, (request_id, owner) in enumerate(REQUESTS.items(), start=1):
@@ -1213,7 +1220,10 @@ async def test_seasons_already_requested_do_not_hold_up_the_others(world: World)
 async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """While Sonarr was being waited for, long after it was looked for."""
+    """While Sonarr was being waited for, long after it was looked for.
+
+    The series is in a folder of alice's, so she is shown the request, as it is: bob's.
+    """
 
     await world.container.repositories.media_requests.delete_request("req-nobody")
     world.without_files(3)
@@ -1228,7 +1238,9 @@ async def test_a_season_requested_in_the_meantime_is_not_passed_off_as_ones_own(
 
     response = await world.call("alice", "POST", "/discover/requests", _ask([3]))
 
-    assert response.json() == {"requests": [], "skipped": [_skipped(3, "already_in_library")]}
+    body = response.json()
+    assert body["skipped"] == []
+    assert [(r["id"], r["owner_user_id"]) for r in body["requests"]] == [("req-late", "bob")]
     record = await world.container.repositories.media_requests.get_request("req-late")
     assert record is not None
     assert (record.status, record.owner_user_id) == (MediaRequestStatus.COMPLETED, "bob")

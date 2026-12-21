@@ -308,3 +308,36 @@ def test_a_scope_narrowed_to_requests_still_opens_what_is_the_owner_s() -> None:
 
     assert scope.permits(request)
     assert scope.folder_request_ids == frozenset({"bound"})
+
+
+@pytest.mark.asyncio
+async def test_a_grabber_with_no_folders_set_reaches_only_the_bound_requests() -> None:
+    erin = make_user("erin", folders=[])
+    bound = replace(season(1), root_folder_path=None)
+    release = pack("erin", [bound])
+
+    scope = await scopes(erin).of(release)
+
+    assert scope.is_restricted
+    assert scope.permits(snapshot(bound))
+    assert not scope.permits(snapshot(season(2)))
+    assert scope.permits(snapshot(season(3, "erin")))
+
+
+@pytest.mark.asyncio
+async def test_a_pack_of_a_grabber_with_no_folders_set_leaves_the_other_seasons_alone() -> None:
+    records = [season(1), season(2), season(3, owner=None)]
+    release = pack("erin", records[:1])
+
+    use_case, _, sonarr = build_export(release, records, scopes(make_user("erin", folders=[])))
+    await use_case.execute()
+
+    assert imported_seasons(sonarr) == [1]
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_grabber_with_no_folders_set_reaches_nothing_of_others() -> None:
+    records = [season(1)]
+    scope = await scopes(make_user("erin", folders=[], is_active=False)).of(pack("erin", records))
+
+    assert not scope.permits(snapshot(records[0]))

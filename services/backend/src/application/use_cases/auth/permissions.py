@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
@@ -42,7 +42,10 @@ def has_permission(user: UserRecord, permission: Permission) -> bool:
 
 
 def allowed_root_folders(user: UserRecord) -> list[str] | None:
-    """Root folder paths ``user`` may add to. ``None`` means unrestricted."""
+    """Root folder paths ``user`` is limited to. ``None`` means every folder.
+
+    An empty list is no limit, for adding and for the requests they reach alike.
+    """
 
     if user.role is UserRole.ADMIN or not user.allowed_root_folders:
         return None
@@ -76,12 +79,14 @@ class RequestScope:
     ``folder_request_ids`` set narrows the folders further: they then open only the
     requests with those ids, and the owner's own requests stay open all the same.
     It is for the passes that run without a person, which have nobody to say that a
-    request in someone's folder is one they mean.
+    request in someone's folder is one they mean. ``every_folder`` stands for the
+    folders of a user who is not limited to any, in such a narrowed scope.
     """
 
     owner_user_id: str | None = None
     root_folders: tuple[str, ...] = ()
     folder_request_ids: frozenset[str] | None = None
+    every_folder: bool = False
 
     @classmethod
     def unrestricted(cls) -> RequestScope:
@@ -103,6 +108,19 @@ class RequestScope:
             else frozenset(folder_request_ids),
         )
 
+    @classmethod
+    def bound_to(
+        cls, user_id: str, root_folders: Iterable[str] | None, request_ids: Iterable[str]
+    ) -> RequestScope:
+        """The user's own requests, and of those in their folders only ``request_ids``.
+
+        ``root_folders`` is what :func:`allowed_root_folders` says: ``None`` is every
+        folder, and then a request whose folder is not known is among them too.
+        """
+
+        scope = cls.owned_by(user_id, root_folders or (), folder_request_ids=request_ids)
+        return replace(scope, every_folder=root_folders is None)
+
     @property
     def is_restricted(self) -> bool:
         return self.owner_user_id is not None
@@ -119,14 +137,19 @@ class RequestScope:
             return True
         if self.folder_request_ids is not None and request.id not in self.folder_request_ids:
             return False
+        if self.every_folder:
+            return True
         folder = request.root_folder_path
         return folder is not None and normalise_root_folder(folder) in self.root_folders
 
     @classmethod
     def for_user(cls, user: UserRecord) -> RequestScope:
-        if has_permission(user, Permission.VIEW_ALL_REQUESTS):
+        """Every request for one who may view all or has no folders to be limited to."""
+
+        folders = allowed_root_folders(user)
+        if folders is None or has_permission(user, Permission.VIEW_ALL_REQUESTS):
             return cls.unrestricted()
-        return cls.owned_by(user.id, user.allowed_root_folders)
+        return cls.owned_by(user.id, folders)
 
     @classmethod
     def for_changes(cls, user: UserRecord) -> RequestScope:

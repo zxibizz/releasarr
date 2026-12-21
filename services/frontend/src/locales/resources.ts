@@ -298,7 +298,7 @@ export const resources = {
           canAccessLogs: 'Can access logs',
           allowedRootFolders: 'Allowed root folders',
           allowedRootFoldersHint:
-            'Leave every folder unchecked for no restriction on where the user may add. Checked folders also open every request in them to the user, to see and change whoever added it; with none checked they see their own requests only (unless they can view all).',
+            'Leave every folder unchecked for access to all of them. Checked folders limit where the user may add, and open every request in them to the user, to see and change whoever added it; with none checked they see and change every request.',
           allowedRootFoldersEmpty: 'No root folders reported by Sonarr or Radarr yet.',
         },
         delete: {
@@ -1505,7 +1505,7 @@ export const resources = {
           canAccessLogs: 'Доступ к логам',
           allowedRootFolders: 'Разрешённые корневые папки',
           allowedRootFoldersHint:
-            'Не отмечайте ни одной папки, чтобы не ограничивать, куда пользователь может добавлять. Отмеченные папки ещё и открывают пользователю все запросы в них — смотреть и менять, кто бы их ни добавил; без отмеченных он видит только свои запросы (если не может видеть все).',
+            'Не отмечайте ни одной папки, чтобы дать доступ ко всем. Отмеченные папки ограничивают, куда пользователь может добавлять, и открывают ему все запросы в них — смотреть и менять, кто бы их ни добавил; без отмеченных он видит и меняет все запросы.',
           allowedRootFoldersEmpty: 'Sonarr и Radarr пока не сообщили ни одной корневой папки.',
         },
         delete: {

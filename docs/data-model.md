@@ -383,12 +383,12 @@ resolved settings, can notice a change without a restart: both poll the revision
 ## Ownership and permissions
 
 `RequestScope` (`application/use_cases/auth/permissions.py`) is the one thing that decides which
-media requests a caller may see: `unrestricted()` for an admin or `can_view_all_requests`, else
+media requests a caller may see: `unrestricted()` for an admin, `can_view_all_requests` or an empty
+`allowed_root_folders` (no folders set is every folder, as for adding), else
 `owned_by(user.id, user.allowed_root_folders)`: the user's own requests, plus every request whose
 `root_folder_path` is one of their folders, whoever added it and even with no owner. Folders are
-compared whole, without a trailing separator (`/Media/TV` is not `/Media/TV Shows`); an empty
-folder list adds nothing (here, unlike for adding, empty is not "everything"), and a request with
-no known folder is reached by its owner alone. `RequestScope.permits(request)` takes the request,
+compared whole, without a trailing separator (`/Media/TV` is not `/Media/TV Shows`); to a user with
+folders set, a request with no known folder is open only if it is their own. `RequestScope.permits(request)` takes the request,
 so no caller can check the owner and forget the folder. The same rule is `visible_requests_clause`
 (`db/request_visibility.py`) in SQL: `list_requests` and `list_releases` take it as
 `visible_to_user_id` + `visible_root_folders`, so totals and pages count only what is visible, and
@@ -397,7 +397,8 @@ A deleted user (`GrabberScopes`) has no folders, nor has a disabled one. For the
 without a person (automapping and the export, through `GrabberScopes.of(release)`) the folders
 open only the requests the release is already bound to (`release.requests`, picked at the grab or
 bound by a hand mapping; `RequestScope.folder_request_ids`), read before the pass maps anything:
-a pack grabbed for one season does not take the folder's other seasons along. The grabber's own
+a pack grabbed for one season does not take the folder's other seasons along. A grabber with no
+folders set is narrowed the same way (`RequestScope.bound_to`, `every_folder`). The grabber's own
 requests, an admin, the service key and a release with no recorded grabber are as before, and calls
 with a person's `principal.scope` are not narrowed. `GET /requests?owner=` takes the caller's own id
 from a restricted user (narrowing to their own) and answers 403 for any other.

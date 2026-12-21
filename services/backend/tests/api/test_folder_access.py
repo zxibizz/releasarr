@@ -56,7 +56,10 @@ async def put_in(scene: World, request_id: str, folder: str | None) -> None:
 
 @pytest.fixture()
 async def folders(world: World) -> World:  # noqa: F811
-    """Every request is in ``/tv``; carol may add to it and to ``/anime``, dan to ``/anime``."""
+    """Every request is in ``/tv``; carol may add to it and to ``/anime``, dan to ``/anime``.
+
+    erin has no folders set, which is every folder.
+    """
 
     await add_user(world, "carol", ["/tv", "/anime"])
     await add_user(world, "dan", ["/anime"])
@@ -83,7 +86,27 @@ async def test_a_request_in_the_users_folder_is_theirs_whoever_added_it(
 
 
 @request_routes
-@pytest.mark.parametrize("user", ["dan", "erin"])
+@pytest.mark.parametrize("folder", ["/tv", None])
+@pytest.mark.parametrize("request_id", ["req-bob", "req-nobody"])
+@pytest.mark.asyncio
+async def test_with_no_folders_set_every_request_is_the_users(
+    folders: World,
+    method: str,
+    suffix: str,
+    body: dict[str, Any] | None,
+    request_id: str,
+    folder: str | None,
+) -> None:
+    await put_in(folders, request_id, folder)
+    await folders.call("erin", "GET", "/releases/search?q=example")
+
+    response = await folders.call("erin", method, f"/requests/{request_id}{suffix}", body)
+
+    assert response.status_code < 300, response.text
+
+
+@request_routes
+@pytest.mark.parametrize("user", ["dan"])
 @pytest.mark.parametrize("request_id", ["req-bob", "req-nobody"])
 @pytest.mark.asyncio
 async def test_a_request_outside_the_users_folders_does_not_exist(
@@ -278,8 +301,12 @@ async def test_the_request_list_holds_those_of_the_user_and_of_their_folders(
     ids, total = await listed(folders, "carol")
     assert (set(ids), total) == ({"req-bob", "req-alice"}, 2)
     assert await listed(folders, "dan") == (["req-alice"], 1)
-    assert await listed(folders, "erin") == ([], 0)
-    # alice has no folder, so only what she owns.
+    # No folders set is every folder, the unknown one too.
+    assert (await listed(folders, "erin"))[1] == 3
+    # A folder set but nothing of others in it: only what one owns.
+    await folders.container.repositories.users.update_user(
+        "alice", UpdateUserData(allowed_root_folders=["/movies"])
+    )
     assert await listed(folders, "alice") == (["req-alice"], 1)
     assert (await listed(folders, "admin"))[1] == 3
 
@@ -335,7 +362,7 @@ async def test_the_release_list_holds_those_of_requests_the_user_may_see(
         3,
     )
     assert await releases("dan") == (set(), 0)
-    assert await releases("erin") == (set(), 0)
+    assert (await releases("erin"))[1] == 5
     assert (await releases("admin"))[1] == 5
 
 
@@ -437,7 +464,7 @@ async def test_a_user_cannot_reach_the_requests_of_a_folder_by_naming_it_in_a_re
     """The folder answers for what is in the library, not for what a request body says."""
 
     created = await folders.call(
-        "erin",
+        "dan",
         "POST",
         "/requests",
         {
@@ -454,6 +481,6 @@ async def test_a_user_cannot_reach_the_requests_of_a_folder_by_naming_it_in_a_re
     )
     assert created.status_code == 201, created.text
     assert created.json()["root_folder_path"] is None
-    # Her own request opens none of the others in /tv.
-    assert (await folders.call("erin", "GET", "/requests/req-bob")).status_code == 404
-    assert await listed(folders, "erin") == ([created.json()["id"]], 1)
+    # Their own request opens none of the others in /tv.
+    assert (await folders.call("dan", "GET", "/requests/req-bob")).status_code == 404
+    assert await listed(folders, "dan") == ([created.json()["id"]], 1)

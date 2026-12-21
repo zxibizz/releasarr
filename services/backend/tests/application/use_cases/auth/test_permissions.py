@@ -73,7 +73,7 @@ class _Req:
 
 
 def test_scope_for_user_without_view_all_is_restricted_to_self() -> None:
-    user = _make_user()
+    user = _make_user(allowed_root_folders=["/Media/TV"])
     scope = RequestScope.for_user(user)
     assert scope.is_restricted
     assert scope.permits(_Req(user.id))
@@ -115,11 +115,22 @@ def test_a_request_with_an_unknown_folder_is_reached_by_its_owner_alone() -> Non
     assert scope.permits(_Req("u1", None))
 
 
-def test_no_folders_leave_a_user_their_own_requests() -> None:
-    scope = RequestScope.for_user(_make_user(allowed_root_folders=[]))
+def test_no_folders_set_open_every_request() -> None:
+    for scope in (
+        RequestScope.for_user(_make_user(allowed_root_folders=[])),
+        RequestScope.for_changes(_make_user(allowed_root_folders=[])),
+    ):
+        assert not scope.is_restricted
+        assert scope.permits(_Req(None, "/Media/TV"))
+        assert scope.permits(_Req("someone-else", None))
 
-    assert scope.root_folders == ()
-    assert not scope.permits(_Req(None, "/Media/TV"))
+
+def test_a_blank_folder_is_not_an_empty_list() -> None:
+    scope = RequestScope.for_user(_make_user(allowed_root_folders=[""]))
+
+    assert scope.is_restricted
+    assert scope.permits(_Req("u1", None))
+    assert not scope.permits(_Req("someone-else", "/Media/TV"))
     assert not scope.permits(_Req("someone-else", ""))
 
 

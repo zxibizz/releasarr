@@ -195,9 +195,9 @@ export interface paths {
         };
         /**
          * List releases
-         * @description A caller without `can_view_all_requests` gets only the releases of requests
-         *     they own or that sit in one of their `allowed_root_folders`, with or
-         *     without `request_id`.
+         * @description A caller without `can_view_all_requests` and with `allowed_root_folders` set
+         *     gets only the releases of requests they own or that sit in one of those
+         *     folders, with or without `request_id`. An empty list is every folder.
          */
         get: operations["listReleases"];
         put?: never;
@@ -1992,7 +1992,7 @@ export interface components {
             can_access_tasks: boolean;
             can_access_indexers: boolean;
             can_access_logs: boolean;
-            /** @description Library root folders this user may add to (empty means unrestricted), and, for a user without `can_view_all_requests`, the folders whose requests they may see and change whoever added them, even with nobody behind them. A folder matches as a whole, without its trailing separator. Empty adds no access to requests: only their own stay. */
+            /** @description Library root folders this user may add to and whose requests they see and change, whoever added those. Empty means every folder and every request. */
             allowed_root_folders: string[];
             /** Format: date-time */
             last_login_at?: string | null;

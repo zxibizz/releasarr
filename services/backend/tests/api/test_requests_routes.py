@@ -716,7 +716,7 @@ async def test_a_restricted_caller_cannot_move_someone_elses_request(
     access = make_access(owner_user_id="someone-else")
     use_case = FakeMoveLibraryFolderUseCase(make_library_folder_dto())
     with (
-        restricted_principal(user_id="user-1", allowed_root_folders=[]),
+        restricted_principal(user_id="user-1", allowed_root_folders=["/Media/Movies/"]),
         override_dependency(get_request_access, access),
         override_dependency(_get_move_library_folder_use_case, use_case),
     ):

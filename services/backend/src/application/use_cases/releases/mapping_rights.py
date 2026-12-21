@@ -9,7 +9,13 @@ from src.application.interfaces.releases import (
     ReleaseRequestSnapshot,
 )
 from src.application.interfaces.users import UserRepository
-from src.application.use_cases.auth.permissions import SERVICE_PRINCIPAL_USER_ID, RequestScope
+from src.application.use_cases.auth.permissions import (
+    SERVICE_PRINCIPAL_USER_ID,
+    Permission,
+    RequestScope,
+    allowed_root_folders,
+    has_permission,
+)
 from src.domain.enums import MediaType
 
 
@@ -31,7 +37,9 @@ class GrabberScopes:
         picked when it was grabbed or mapped to by hand: nobody is at hand to say
         that another request in the folder is one the release is meant for, and a
         pack grabbed for a season of their own carries the others too. Their own
-        requests are open as ever. Read before a pass maps anything, so that the
+        requests are open as ever. That holds for a user with no folders set too:
+        every folder is theirs, and still only the bound requests are open; one who
+        may view all is not narrowed. Read before a pass maps anything, so that the
         pass cannot open the next request for itself.
 
         A release from before the grabber was recorded counts as an unrestricted
@@ -46,11 +54,10 @@ class GrabberScopes:
         user = await self._users.get_user(user_id)
         if user is None:
             return RequestScope.owned_by(user_id)
-        scope = RequestScope.for_changes(user)
-        if not scope.is_restricted:
-            return scope
-        folders = scope.root_folders if user.is_active else ()
-        return RequestScope.owned_by(user_id, folders, folder_request_ids=release.request_ids)
+        if has_permission(user, Permission.VIEW_ALL_REQUESTS):
+            return RequestScope.for_changes(user)
+        folders = allowed_root_folders(user) if user.is_active else []
+        return RequestScope.bound_to(user_id, folders, release.request_ids)
 
 
 def may_map(
