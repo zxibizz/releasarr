@@ -79,7 +79,8 @@ Principal = Depends(require_user)` and checks `principal.is_admin` / `principal.
 — see `owner_user_id` handling in `update_request` in `routes/requests.py`.
 
 Ownership follows the same principal: `RequestScope.for_user(principal.user)` is `unrestricted()`
-for an admin or anyone with `view_all_requests`, otherwise `owned_by(user.id)`. Pass
+for an admin, anyone with `view_all_requests` and anyone with an empty `allowed_root_folders`;
+otherwise it holds the user's own requests and those in their folders. Pass
 `scope.owner_user_id` into `ListRequestsOptions` and `ListReleasesOptions`. A route naming one
 request or release declares a guard from `src/api/dependencies/access.py`:
 

@@ -1406,7 +1406,7 @@ export interface components {
             status?: components["schemas"]["MediaRequestStatus"];
             runtime?: number | null;
             imdb_id?: string | null;
-            /** @description Move the request to another season. Admin, or view-all, only. */
+            /** @description Move the request to another season. Only for a caller every request is open to - an admin, view-all, or an empty list of allowed root folders. */
             season_number?: number | null;
             total_episodes?: number | null;
             series_title?: string | null;
@@ -2157,7 +2157,7 @@ export interface components {
         RequestStatus: components["schemas"]["MediaRequestStatusFilter"];
         /** @description Filter requests by media type. */
         RequestType: components["schemas"]["MediaType"];
-        /** @description Filter requests by owner user id. A caller without view_all_requests may pass only their own id, which narrows the list to the requests they own; another id answers 403. */
+        /** @description Filter requests by owner user id. A caller limited to certain root folders and without view_all_requests may pass only their own id, which narrows the list to the requests they own; another id answers 403. */
         RequestOwner: string;
         /** @description Filter to requests with (`true`) or without (`false`) at least one warning. */
         RequestHasWarnings: boolean;
@@ -2210,7 +2210,7 @@ export interface operations {
                 status?: components["parameters"]["RequestStatus"];
                 /** @description Filter requests by media type. */
                 type?: components["parameters"]["RequestType"];
-                /** @description Filter requests by owner user id. A caller without view_all_requests may pass only their own id, which narrows the list to the requests they own; another id answers 403. */
+                /** @description Filter requests by owner user id. A caller limited to certain root folders and without view_all_requests may pass only their own id, which narrows the list to the requests they own; another id answers 403. */
                 owner?: components["parameters"]["RequestOwner"];
                 /** @description Filter to requests with (`true`) or without (`false`) at least one warning. */
                 has_warnings?: components["parameters"]["RequestHasWarnings"];

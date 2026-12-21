@@ -2773,9 +2773,9 @@ components:
       schema:
         type: string
       description: >-
-        Filter requests by owner user id. A caller without view_all_requests may
-        pass only their own id, which narrows the list to the requests they own;
-        another id answers 403.
+        Filter requests by owner user id. A caller limited to certain root
+        folders and without view_all_requests may pass only their own id, which
+        narrows the list to the requests they own; another id answers 403.
     RequestHasWarnings:
       in: query
       name: has_warnings
@@ -3400,7 +3400,7 @@ components:
         season_number:
           type: integer
           nullable: true
-          description: Move the request to another season. Admin, or view-all, only.
+          description: Move the request to another season. Only for a caller every request is open to - an admin, view-all, or an empty list of allowed root folders.
         total_episodes:
           type: integer
           nullable: true

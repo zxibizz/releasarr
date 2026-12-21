@@ -131,7 +131,8 @@ in unless an admin reassigns it, or a human added it themselves through `/discov
 which case it is set once, at creation, and never overwritten by a later sync (see
 `sync_sonarr.py`/`sync_radarr.py`'s `owner_user_id` parameter, applied only on the
 `existing is None` branch). A request without an owner is visible to a caller whose effective
-scope is unrestricted (an admin, or a user with `can_view_all_requests`), and to a user whose
+scope is unrestricted (an admin, a user with `can_view_all_requests`, or one with an empty
+`allowed_root_folders`), and to a user whose
 `allowed_root_folders` hold the request's `root_folder_path` — see "Ownership and permissions"
 below.
 
