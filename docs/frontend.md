@@ -233,11 +233,11 @@ redirect. `RequirePermission` gates an individual branch and redirects home rath
 `permission` and are filtered through `hasPermission` before rendering, so a restricted user
 never sees a link to a page they cannot open.
 
-A request's owner is not enriched server-side into a `{id, username}` object; the UI resolves
-`owner_user_id` against `features/users/queries.ts`'s `useUsersList()` only when the viewer is an
-admin (`RequestOwner` component) — a restricted viewer cannot list users, so their own username
-from `useAuth()` names their own requests, and a request of somebody else (one in their folders)
-reads "Another user", with no second fetch.
+A request carries its owner's name as a read-only `owner_name` (display name, else username; null
+without an owner), next to `owner_user_id`. An admin's `RequestOwner` still resolves
+`owner_user_id` against `features/users/queries.ts`'s `useUsersList()` for the reassign control; a
+restricted viewer cannot list users, so the badge shows `owner_name`, with no second fetch.
+"Another user" is left for an owner id the API gave no name for.
 
 ## i18n
 

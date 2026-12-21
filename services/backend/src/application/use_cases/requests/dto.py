@@ -32,6 +32,7 @@ class BaseMediaRequestDTO:
     exported_at: datetime | None = None
     newest_release_published_at: datetime | None = None
     owner_user_id: str | None = None
+    owner_name: str | None = None
     root_folder_path: str | None = None
     warnings: list[RequestWarningDTO] = field(default_factory=list)
 

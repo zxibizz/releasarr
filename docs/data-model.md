@@ -120,6 +120,11 @@ Constraints, and what they mean:
 according to `RELEASARR_METADATA_LANGUAGES`. The frontend reads it per UI locale and does not
 fall back across languages.
 
+Responses add a read-only `owner_name`: the owner's `display_name` when not empty, else their
+`username`; null without an owner or when the user is gone. The repository reads the names of a
+page of requests with one query on `users` and gives away nothing else of the user; the name
+travels only with a request the caller already sees.
+
 `owner_user_id` is a nullable FK to `users.id` (`SET NULL`). NULL means the request has no
 owning user — the state every request created by `sonarr_sync`/`radarr_sync` starts in and stays
 in unless an admin reassigns it, or a human added it themselves through `/discover/requests`, in

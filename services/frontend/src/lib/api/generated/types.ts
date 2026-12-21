@@ -1310,6 +1310,8 @@ export interface components {
             newest_release_published_at?: string | null;
             /** @description Identifier of the user this request belongs to. Null when unowned (e.g. auto-synced). */
             owner_user_id?: string | null;
+            /** @description Name of the user this request belongs to: their display name when it is not empty, otherwise their username. Null when unowned or the user is gone. Read only: create and update ignore it. Anybody who sees the request sees it. */
+            owner_name?: string | null;
             /** @description The library root folder the title lives in, without a trailing separator, as the last sync with Sonarr or Radarr saw it. Null while unknown. Read only: create and update ignore it. A user whose `allowed_root_folders` hold it reaches this request. */
             root_folder_path?: string | null;
             /** @description Localized titles and overviews keyed by 3-letter language codes. */

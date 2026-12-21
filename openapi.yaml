@@ -3204,6 +3204,13 @@ components:
           type: string
           nullable: true
           description: Identifier of the user this request belongs to. Null when unowned (e.g. auto-synced).
+        owner_name:
+          type: string
+          nullable: true
+          description: >-
+            Name of the user this request belongs to: their display name when it is not
+            empty, otherwise their username. Null when unowned or the user is gone. Read
+            only: create and update ignore it. Anybody who sees the request sees it.
         root_folder_path:
           type: string
           nullable: true

@@ -18,14 +18,13 @@ export function RequestOwner({ request }: { request: MediaRequest }) {
   const updateOwner = useUpdateRequestOwner(request.id);
 
   if (!isAdmin) {
-    // A restricted viewer sees their own requests and those in their folders, and
-    // may not list users, so beyond their own name, already in context, there is
-    // nothing to resolve: somebody else's is "another user".
+    // A restricted viewer may not list users, so the name comes with the request
+    // (`owner_name`). "Another user" is left for an owner the API gave no name for.
     const label = !request.owner_user_id
       ? t('requestPage.owner.unowned')
       : request.owner_user_id === user?.id
         ? user?.display_name || user?.username
-        : t('requestPage.owner.another');
+        : request.owner_name || t('requestPage.owner.another');
     return (
       <Group gap={6}>
         <Text size="sm" c="dimmed">

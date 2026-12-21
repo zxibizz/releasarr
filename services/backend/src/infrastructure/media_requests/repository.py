@@ -108,7 +108,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
                 per_page=per_page,
             )
             result = await session.execute(stmt)
-            records = [self._to_record(request) for request in result.scalars().all()]
+            records = await self._to_records(session, list(result.scalars().all()))
             return records, total
 
     async def create_request(self, data: CreateMediaRequestData) -> MediaRequestRecord:
@@ -141,7 +141,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             session.add(request)
             await self._flush_unique(session, request)
             await session.refresh(request)
-            return self._to_record(request)
+            return await self._to_record(session, request)
 
     @staticmethod
     async def _flush_unique(session: AsyncSession, request: models.MediaRequest) -> None:
@@ -166,7 +166,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             request = await session.get(models.MediaRequest, request_id)
             if request is None:
                 return None
-            return self._to_record(request)
+            return await self._to_record(session, request)
 
     async def update_request(
         self,
@@ -191,7 +191,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
 
             await self._flush_unique(session, request)
             await session.refresh(request)
-            return self._to_record(request)
+            return await self._to_record(session, request)
 
     async def set_root_folder_if_unchanged(
         self,
@@ -248,7 +248,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             request = result.scalar_one_or_none()
             if request is None:
                 return None
-            return self._to_record(request)
+            return await self._to_record(session, request)
 
     async def list_sonarr_requests(self) -> list[MediaRequestRecord]:
         async with self.db.session() as session:
@@ -256,7 +256,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
                 models.MediaRequest.sonarr_series_id.is_not(None)
             )
             result = await session.execute(stmt)
-            return [self._to_record(request) for request in result.scalars().all()]
+            return await self._to_records(session, list(result.scalars().all()))
 
     async def find_by_radarr(self, *, radarr_movie_id: int) -> MediaRequestRecord | None:
         async with self.db.session() as session:
@@ -267,7 +267,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             request = result.scalar_one_or_none()
             if request is None:
                 return None
-            return self._to_record(request)
+            return await self._to_record(session, request)
 
     async def list_radarr_requests(self) -> list[MediaRequestRecord]:
         async with self.db.session() as session:
@@ -275,9 +275,35 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
                 models.MediaRequest.radarr_movie_id.is_not(None)
             )
             result = await session.execute(stmt)
-            return [self._to_record(request) for request in result.scalars().all()]
+            return await self._to_records(session, list(result.scalars().all()))
 
-    def _to_record(self, request: models.MediaRequest) -> MediaRequestRecord:
+    async def _to_records(
+        self, session: AsyncSession, requests: Sequence[models.MediaRequest]
+    ) -> list[MediaRequestRecord]:
+        """Records for a batch, with every owner's name read in one query."""
+
+        owner_ids = {r.owner_user_id for r in requests if r.owner_user_id is not None}
+        names: dict[str, str | None] = {}
+        if owner_ids:
+            rows = await session.execute(
+                select(models.User.id, models.User.display_name, models.User.username).where(
+                    models.User.id.in_(owner_ids)
+                )
+            )
+            names = {
+                uid: display if display and display.strip() else username
+                for uid, display, username in rows
+            }
+        return [self._build_record(r, names.get(r.owner_user_id or "")) for r in requests]
+
+    async def _to_record(
+        self, session: AsyncSession, request: models.MediaRequest
+    ) -> MediaRequestRecord:
+        return (await self._to_records(session, [request]))[0]
+
+    def _build_record(
+        self, request: models.MediaRequest, owner_name: str | None
+    ) -> MediaRequestRecord:
         localizations = self._deserialize_localizations(request.localizations)
         return MediaRequestRecord(
             id=request.id,
@@ -301,6 +327,7 @@ class SqlAlchemyMediaRequestRepository(BaseSqlAlchemyRepository, MediaRequestRep
             radarr_movie_id=request.radarr_movie_id,
             exported_at=request.exported_at,
             owner_user_id=request.owner_user_id,
+            owner_name=owner_name,
             root_folder_path=request.root_folder_path,
             created_at=request.created_at,
             updated_at=request.updated_at,

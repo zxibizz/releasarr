@@ -25,7 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list that cannot be read leaves the stored folder as it was and does not fail the sync. New column
   (migration `a9d4e6b2c801`); the first sync after the update fills it in.
 - The users form says what the folders open, and a request of another user in the viewer's folder
-  reads "Another user" instead of "Unowned".
+  reads the owner's name instead of "Unowned".
+- **A request names its owner.** New read-only `owner_name` on a request (display name, else
+  username; `null` without an owner or when the user is gone), so a user without access to the
+  users list sees whose a request in their folders is instead of "Another user". Only the name is
+  given, and only with a request the caller sees; a page of requests reads the names in one query.
 
 ### Fixed
 

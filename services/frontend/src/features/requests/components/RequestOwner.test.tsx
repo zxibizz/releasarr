@@ -43,6 +43,16 @@ describe('RequestOwner for a user who is not an admin', () => {
     expect(screen.getByText('Viewer')).toBeInTheDocument();
   });
 
+  it('names the owner of a request of another user in their folder', () => {
+    renderWithProviders(
+      <RequestOwner request={{ ...request, owner_user_id: 'u-2', owner_name: 'Bobby' }} />,
+      { auth: { user, isAdmin: false } },
+    );
+
+    expect(screen.getByText('Bobby')).toBeInTheDocument();
+    expect(screen.queryByText('Another user')).not.toBeInTheDocument();
+  });
+
   it('does not call a request of another user, in their folder, unowned', () => {
     renderAs('u-2');
 

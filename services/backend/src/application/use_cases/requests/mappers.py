@@ -58,6 +58,7 @@ def record_to_dto(
             imdb_id=imdb_id,
             radarr_movie_id=record.radarr_movie_id,
             owner_user_id=record.owner_user_id,
+            owner_name=record.owner_name,
             root_folder_path=record.root_folder_path,
             warnings=warning_dtos,
         )
@@ -98,6 +99,7 @@ def record_to_dto(
         sonarr_series_id=record.sonarr_series_id,
         episode_counts=episode_counts,
         owner_user_id=record.owner_user_id,
+        owner_name=record.owner_name,
         root_folder_path=record.root_folder_path,
         warnings=warning_dtos,
     )

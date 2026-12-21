@@ -50,6 +50,8 @@ class MediaRequestRecord:
     downloaded_episodes: int | None = None
     exported_at: datetime | None = None
     owner_user_id: str | None = None
+    # Read-only: the owner's display name, else username; null without an owner.
+    owner_name: str | None = None
     newest_release_published_at: datetime | None = None
     # Where the title lives; null while the sync has not seen it. Set by the sync only.
     root_folder_path: str | None = None

@@ -38,6 +38,8 @@ class BaseMediaRequest(APIModel):
     exported_at: datetime | None = None
     newest_release_published_at: datetime | None = None
     owner_user_id: str | None = None
+    # Display name, else username, of the owner. Read only: clients cannot set it.
+    owner_name: str | None = None
     # Where the title lives, as the last sync saw it. Read only: clients cannot set it.
     root_folder_path: str | None = None
     warnings: list[RequestWarning] = Field(default_factory=list)
