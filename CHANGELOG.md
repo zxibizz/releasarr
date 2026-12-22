@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A key or password saved in Settings no longer breaks its service.** It was kept as plain text in
+  memory, so the connection test and the client of that service failed on it, and the settings
+  response carried it unmasked. It is now masked like one set in the environment; the stored value
+  needs no re-entry.
+
 ## [0.21.1] - 2026-12-21
 
 ### Changed

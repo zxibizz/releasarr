@@ -12,6 +12,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from pydantic import SecretStr
+
 from src.application.interfaces.settings import AppSettingsRepository, SettingsProvider
 from src.settings.config import AppSettings, get_settings
 from src.settings.registry import FIELDS_BY_KEY, coerce_value
@@ -98,7 +100,10 @@ class LayeredSettingsProvider(SettingsProvider):
             field = FIELDS_BY_KEY.get(key)
             if field is None:
                 continue
-            update[key] = coerce_value(field, value)
+            coerced = coerce_value(field, value)
+            # model_copy validates nothing, so a secret has to be wrapped here:
+            # a bare str has no get_secret_value() and serializes unmasked.
+            update[key] = SecretStr(coerced) if field.is_secret else coerced
         return self._env.model_copy(update=update) if update else self._env
 
 

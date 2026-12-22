@@ -23,13 +23,18 @@ from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredE
 from src.application.use_cases.releases.exceptions import QbittorrentNotConfiguredError
 from src.application.use_cases.settings import (
     ConnectionTestResultDTO,
+    GetSettingsUseCase,
     IndexerCategoryOptionDTO,
     InvalidSettingValueError,
     QualityProfileOptionDTO,
     SettingLockedError,
     SettingsView,
     UnknownSettingKeyError,
+    UpdateSettingsSectionUseCase,
 )
+from src.infrastructure.settings import LayeredSettingsProvider
+from src.settings.config import AppSettings
+from tests.application.use_cases.settings.test_settings import InMemoryAppSettingsRepository
 
 API_KEY_HEADER: dict[str, str] = {}
 
@@ -180,6 +185,36 @@ async def test_connection_test_reports_success(api_client: AsyncClient) -> None:
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json() == {"integration": "qbittorrent", "success": True, "detail": None}
+
+
+@pytest.mark.asyncio
+async def test_a_saved_secret_never_comes_back_in_a_response(api_client: AsyncClient) -> None:
+    repo = InMemoryAppSettingsRepository()
+    provider = LayeredSettingsProvider(repo, AppSettings())
+    with (
+        override_dependency(_update_use_case, UpdateSettingsSectionUseCase(repo, provider)),
+        override_dependency(_get_use_case, GetSettingsUseCase(provider)),
+    ):
+        patched = await api_client.patch(
+            "/settings/services",
+            headers=API_KEY_HEADER,
+            json={"values": {"sonarr_api_key": "saved-key", "qbittorrent_password": "saved-pass"}},
+        )
+        read = await api_client.get("/settings", headers=API_KEY_HEADER)
+        erased = await api_client.patch(
+            "/settings/services",
+            headers=API_KEY_HEADER,
+            json={"values": {"sonarr_api_key": ""}},
+        )
+
+    for response in (patched, read):
+        assert response.status_code == status.HTTP_200_OK
+        assert "saved-key" not in response.text
+        assert "saved-pass" not in response.text
+        assert response.json()["values"]["services"]["sonarr_api_key"] == "**********"
+        assert response.json()["values"]["services"]["qbittorrent_password"] == "**********"
+    assert erased.json()["values"]["services"]["sonarr_api_key"] == ""
+    assert provider.current().sonarr_api_key.get_secret_value() == ""
 
 
 class FakeOptions:

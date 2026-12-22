@@ -2,8 +2,8 @@
 
 The values the API exchanges are plain JSON keyed by field name; the registry in
 ``src/settings/registry.py`` is what decides which keys exist, which section
-they belong to, and how each is typed. Secrets travel in plaintext to admins,
-matching the service API key endpoint.
+they belong to, and how each is typed. A secret is write-only: it comes back as
+asterisks when set and as an empty string when not.
 """
 
 from __future__ import annotations

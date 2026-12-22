@@ -14,8 +14,15 @@ from src.application.use_cases.settings import (
     UnknownSettingKeyError,
     UpdateSettingsSectionUseCase,
 )
+from src.application.use_cases.settings import (
+    TestIntegrationConnectionUseCase as ConnectionTestUseCase,
+)
+from src.core.container import AppContainer
+from src.infrastructure.qbittorrent import QbittorrentClient
 from src.infrastructure.settings import LayeredSettingsProvider
+from src.infrastructure.sonarr import SonarrHttpClient
 from src.settings.config import AppSettings
+from src.settings.registry import SETTING_FIELDS
 
 
 class InMemoryAppSettingsRepository:
@@ -223,6 +230,48 @@ def test_the_environment_url_base_is_normalized_too() -> None:
     assert _env(url_base="releasarr/").url_base == "/releasarr"
     with pytest.raises(ValueError):
         _env(url_base="/a b")
+
+
+async def test_saved_secrets_reach_the_clients_and_the_connection_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probed: list[str] = []
+
+    async def probe_sonarr(client: SonarrHttpClient) -> None:
+        probed.append(client._api_key)
+
+    async def probe_qbittorrent(client: QbittorrentClient) -> None:
+        probed.append(client.password)
+
+    monkeypatch.setattr(SonarrHttpClient, "test_connection", probe_sonarr)
+    monkeypatch.setattr(QbittorrentClient, "test_connection", probe_qbittorrent)
+    repo = InMemoryAppSettingsRepository()
+    container = AppContainer(settings=_env())
+    provider = LayeredSettingsProvider(repo, _env())
+    container.__dict__["settings_provider"] = provider
+
+    await UpdateSettingsSectionUseCase(repository=repo, provider=provider).execute(
+        "services", {"sonarr_api_key": "saved-key", "qbittorrent_password": "saved-pass"}
+    )
+
+    assert (await repo.get()).overrides == {
+        "sonarr_api_key": "saved-key",
+        "qbittorrent_password": "saved-pass",
+    }
+    assert container.services.sonarr._api_key == "saved-key"
+    assert container.services.qbittorrent_client.password == "saved-pass"
+
+    test_connection = ConnectionTestUseCase(container.settings)
+    assert (await test_connection.execute("sonarr")).success
+    assert (await test_connection.execute("qbittorrent")).success
+    assert probed == ["saved-key", "saved-pass"]
+
+
+def test_every_secret_field_is_a_secret_str() -> None:
+    env = _env()
+
+    for field in SETTING_FIELDS:
+        assert isinstance(getattr(env, field.key), SecretStr) is field.is_secret, field.key
 
 
 def _update(env: AppSettings) -> tuple[LayeredSettingsProvider, UpdateSettingsSectionUseCase]:
