@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+import sys
+import traceback
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -244,3 +246,89 @@ def test_every_module_binds_a_component() -> None:
                 offenders.append(rel)
 
     assert offenders == []
+
+
+KEY = "sk-made-up-0123456789"
+
+
+def _fail_with_a_chain() -> None:
+    try:
+        try:
+            raise ValueError(f"GET http://arr/api?apikey={KEY} failed")
+        except ValueError as exc:
+            exc.add_note(f"X-Api-Key: {KEY}")
+            raise RuntimeError(f"headers {{'Authorization': 'Bearer {KEY}'}}") from exc
+    except RuntimeError:
+        # No explicit cause: the previous error is printed through __context__.
+        raise KeyError(f"http://admin:{KEY}@qbit:8080")
+
+
+def _fail_with_a_group() -> None:
+    members = [ValueError(f"Illegal header value b'{KEY} '"), OSError(f"token={KEY}")]
+    raise ExceptionGroup(f"closing with api_key={KEY}", members)
+
+
+@pytest.mark.parametrize("log_json", [False, True])
+@pytest.mark.parametrize("fail", [_fail_with_a_chain, _fail_with_a_group])
+def test_a_traceback_reaches_no_sink_with_a_key(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    log_json: bool,
+    fail: Callable[[], None],
+) -> None:
+    log_file = configure(tmp_path, log_json=log_json)
+
+    try:
+        fail()
+    except Exception as exc:
+        original = exc
+        printed_before = "".join(traceback.format_exception(exc))
+        logger.opt(exception=exc).error("Request failed", error=exc, sent={"X-Api-Key": KEY})
+        logging.getLogger("some.library").exception("Also through the standard library")
+
+    logger.complete()
+    console = capsys.readouterr().out
+    written = log_file.read_text(encoding="utf-8")
+
+    for output in (console, written):
+        assert KEY not in output
+        assert "***" in output
+        assert "Traceback" in output
+        assert "test_logging.py" in output
+        assert fail.__name__ in output
+        assert type(original).__name__ in output
+    # Whoever raised it still handles the exception as it was.
+    assert "".join(traceback.format_exception(original)) == printed_before
+
+
+def test_a_traceback_without_a_key_is_left_as_it_was(tmp_path: Path) -> None:
+    log_file = configure(tmp_path)
+
+    try:
+        raise LookupError("no such release")
+    except LookupError:
+        logger.exception("Lookup failed")
+    logger.complete()
+
+    exception = written_records(log_file)[0]["exception"]
+    assert exception["type"] == "LookupError"
+    assert exception["value"] == "no such release"
+
+
+def test_what_uvicorn_reports_is_redacted_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server_logger = logging.getLogger("uvicorn")
+    server_logger.addHandler(logging.StreamHandler(sys.stdout))
+    server_logger.propagate = False
+    log_file = configure(tmp_path)
+
+    try:
+        raise ValueError(f"?api_key={KEY}")
+    except ValueError:
+        logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
+    logger.complete()
+
+    for output in (capsys.readouterr().out, log_file.read_text(encoding="utf-8")):
+        assert "Exception in ASGI application" in output
+        assert KEY not in output

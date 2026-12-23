@@ -8,6 +8,7 @@ the other process's file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -425,3 +426,36 @@ def test_a_missing_source_leaves_the_others_readable(tmp_path: Path) -> None:
     )
 
     assert [e.message for e in reader.read_entries()] == ["handled a request"]
+
+
+def test_hides_the_keys_an_earlier_version_wrote(tmp_path: Path) -> None:
+    key = "sk-made-up-0123456789"
+    line = json.dumps(
+        {
+            "text": f"Request failed\nTraceback (most recent call last):\nE: ?apikey={key}",
+            "record": {
+                "time": {"repr": "2026-12-20 10:00:00", "timestamp": 1.0},
+                "level": {"name": "ERROR"},
+                "message": f"GET http://admin:{key}@qbit/api failed",
+                "exception": {"type": "ValueError", "value": f"?apikey={key}", "traceback": True},
+                "extra": {
+                    "task": f"token={key}",
+                    "error": f"Illegal header value b'{key} '",
+                    "headers": {"X-Api-Key": key},
+                },
+                "name": "src.example",
+            },
+        }
+    )
+    write_log(tmp_path / "backend.log", line)
+    reader = make_reader(tmp_path / "backend.log")
+
+    [entry] = reader.read_entries()
+
+    assert key not in repr(entry)
+    assert entry.stack_trace is not None and "?apikey=***" in entry.stack_trace
+    # The id is still the one the line on disk has always had.
+    assert entry.id == f"1000-{hashlib.sha1(line.encode()).hexdigest()[:12]}"
+    # A filter must not confirm a guess at what is hidden.
+    assert reader.read_entries(task=f"token={key}") == []
+    assert len(reader.read_entries(task="token=***")) == 1

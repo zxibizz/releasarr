@@ -8,7 +8,7 @@ import multiprocessing
 import re
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -25,13 +25,48 @@ if TYPE_CHECKING:
 
 # Credentials that upstream libraries put in the query string of a logged URL.
 _SECRET_QUERY_PARAMS = re.compile(
-    r"((?:api_?key|apikey|token|password)=)[^&\s\"']+",
+    r"""((?:api[-_]?key|token|password)=)(?!b?\\*["'])[^&\s"']+""",
+    re.IGNORECASE,
+)
+
+# The same names with a quoted value: a keyword argument, a JSON field or a dict of
+# headers, its quotes escaped any number of times. A comma separates the two only
+# in a list of header pairs, elsewhere it is ordinary prose.
+_QUOTED_SECRET = re.compile(
+    r"""(
+        (?: (?:api[-_]?key|token|password|passwd|authorization)
+                (?: (?:\\*["'])?\s*= | \\*["']\s*: )
+          | (?:x-api-key|x-plex-token|authorization)\\*["']\s*,
+        )
+        \s*b?(?P<quote>\\*["'])
+    )
+    (?:(?!(?<!\\)(?P=quote)).)+
+    ((?<!\\)(?P=quote))""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+# A header written out as it is sent.
+_PLAIN_HEADER = re.compile(
+    r"""((?:x-api-key|x-plex-token)\s*:\s*|authorization\s*:\s*(?:bearer|basic|token)\s+)
+    [^\s"'\\,;}\]]+""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+# ``user:password@`` in an address.
+_URL_CREDENTIALS = re.compile(
+    r"""(\b[a-z][a-z0-9+.-]*://)[^/\s"'?#]*:[^/\s"'?#]*@""", re.IGNORECASE
+)
+
+# Keys of a structured field whose whole value is a credential.
+_SECRET_KEY = re.compile(
+    r"x[-_](?:api[-_]?key|plex[-_]token)|api[-_]?(?:key|token)|(?:access_)?token"
+    r"|password|authorization",
     re.IGNORECASE,
 )
 
 # A key pasted with a stray space or newline is refused before it is sent, by an
 # error that quotes the whole header.
-_REFUSED_HEADER_VALUE = re.compile(r"(Illegal header value )(?:b'.*'|b\".*\")")
+_REFUSED_HEADER_VALUE = re.compile(r"""(Illegal header value )b(\\*["']).*\2""")
 
 # httpx logs every outbound request URL at INFO, which is both the bulk of our log
 # volume and the one place a credential reaches the log file. Metadata providers
@@ -46,11 +81,95 @@ _QUEUE_CONTEXT = "fork" if "fork" in multiprocessing.get_all_start_methods() els
 def redact_text(text: str) -> str:
     """Mask the credentials an error or a log line quotes back from a request."""
     text = _REFUSED_HEADER_VALUE.sub(r"\1***", text)
+    text = _URL_CREDENTIALS.sub(r"\1***@", text)
+    text = _QUOTED_SECRET.sub(r"\1***\3", text)
+    text = _PLAIN_HEADER.sub(r"\1***", text)
     return _SECRET_QUERY_PARAMS.sub(r"\1***", text)
 
 
+def redact_value(value: Any) -> Any:
+    """Return a structured field with its credentials masked, leaving the original be.
+
+    The sinks serialize whatever is not JSON through ``str``, so an exception or a
+    URL object is judged by that text and replaced only when it quotes a credential.
+    """
+    if isinstance(value, str):
+        return redact_text(value)
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    if isinstance(value, dict):
+        return {
+            key: "***"
+            if isinstance(item, str) and item and _SECRET_KEY.fullmatch(str(key))
+            else redact_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list | tuple | set | frozenset):
+        # As a list, which is what JSON would have made of it.
+        return [redact_value(item) for item in value]
+    text = _safe_str(value)
+    redacted = redact_text(text)
+    return value if redacted == text else redacted
+
+
+def _safe_str(value: object) -> str:
+    try:
+        return str(value)
+    except Exception:
+        return "<str() failed>"
+
+
+def _quotes_a_secret(exc: BaseException) -> bool:
+    """Tell whether a traceback of ``exc``, its chain included, would show one."""
+    pending, seen = [exc], set[int]()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        texts = [_safe_str(current), *map(str, getattr(current, "__notes__", ()))]
+        if any(redact_text(text) != text for text in texts):
+            return True
+        linked = [current.__cause__, current.__context__]
+        if isinstance(current, BaseExceptionGroup):
+            linked.extend(current.exceptions)
+        pending.extend(other for other in linked if other is not None)
+    return False
+
+
+def _stand_in(exc: BaseException, made: dict[int, BaseException]) -> BaseException:
+    """Copy an exception for printing: same type name and traceback, masked text.
+
+    The original is still being handled by whoever raised it, so it is not touched.
+    """
+    if id(exc) in made:
+        return made[id(exc)]
+
+    kind = type(exc)
+    namespace = {"__module__": kind.__module__, "__qualname__": kind.__qualname__}
+    copy: BaseException
+    if isinstance(exc, BaseExceptionGroup):
+        group = ExceptionGroup if isinstance(exc, ExceptionGroup) else BaseExceptionGroup
+        members = [_stand_in(member, made) for member in exc.exceptions]
+        copy = type(kind.__name__, (group,), namespace)(redact_text(exc.message), members)
+    else:
+        base = Exception if isinstance(exc, Exception) else BaseException
+        copy = type(kind.__name__, (base,), namespace)(redact_text(_safe_str(exc)))
+    made[id(exc)] = copy
+
+    if exc.__cause__ is not None:
+        copy.__cause__ = _stand_in(exc.__cause__, made)
+    if exc.__context__ is not None:
+        copy.__context__ = _stand_in(exc.__context__, made)
+    # After the cause, which sets this flag by itself.
+    copy.__suppress_context__ = exc.__suppress_context__
+    for note in getattr(exc, "__notes__", ()):
+        copy.add_note(redact_text(str(note)))
+    return copy.with_traceback(exc.__traceback__)
+
+
 def redact_secrets(record: Record) -> None:
-    """Mask credentials in a record's message before any sink receives it.
+    """Mask credentials in a record before any sink receives it.
 
     The log file is served to the browser by the /logs endpoint, so a key that
     reaches a record is a key on screen. Patching here covers every sink and the
@@ -59,10 +178,16 @@ def redact_secrets(record: Record) -> None:
     record["message"] = redact_text(record["message"])
     # The extras are served too, as each entry's metadata, and an ``error=str(exc)``
     # there quotes whatever URL the exception did.
-    extra = record.get("extra") or {}
-    for key, value in extra.items():
-        if isinstance(value, str):
-            extra[key] = redact_text(value)
+    extra = record.get("extra")
+    if extra:
+        # Updated in place; nested containers are copied, never edited.
+        extra.update(redact_value(dict(extra)))
+    # The traceback is rendered later, by each sink, from the exception itself.
+    exception = record.get("exception")
+    if exception is not None and exception.value is not None:
+        if _quotes_a_secret(exception.value):
+            # The type stays the real one: the sinks' queue pickles it by name.
+            record["exception"] = exception._replace(value=_stand_in(exception.value, {}))
 
 
 class InterceptHandler(logging.Handler):
@@ -173,6 +298,12 @@ def configure_logging(settings: AppSettings, *, service: LogService) -> None:
 
     for name in _MUTED_LIBRARIES:
         logging.getLogger(name).setLevel(logging.WARNING)
+
+    # uvicorn prints an unhandled error's traceback a second time through a handler
+    # of its own, past the redaction. Its access log is left as it was set up.
+    server_logger = logging.getLogger("uvicorn")
+    server_logger.handlers = []
+    server_logger.propagate = True
 
 
 def get_logger(component: LogComponent, **extra: object) -> Logger:

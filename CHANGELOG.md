@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A traceback no longer carries a key into the logs.** The message and its fields were masked, but
+  the traceback added after them quoted the failed request as it was, to the container output, the
+  log file and the logs page. It is now masked too, along with what the web server prints for a
+  crash, and so are keys in headers, JSON and `user:password@` addresses. The logs page also masks
+  what earlier versions have already written.
+
 ## [0.21.2] - 2026-12-23
 
 ### Fixed
