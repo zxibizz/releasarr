@@ -290,6 +290,12 @@ via `RequestWarningRepository.replace_for_releases`. The next release the loop c
 unaffected either way — a request with several releases must not have one release's fresh
 failure wiped out just because a sibling release answered.
 
+Prowlarr also answers a timeout, a server error or a lost login with `200` and an empty list,
+noting the failure only against the indexer. So on an empty result the indexer list is read
+again: if the indexer is now unusable, its `most_recent_failure` is no older than the search
+(give or take a few seconds of clock skew), or the list cannot be read, the check is treated
+exactly as an unanswered one.
+
 The row clears the moment that same release gets a valid search response again, match or not;
 it is not tied to the release actually changing.
 

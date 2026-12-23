@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to date, gone from its indexer, indexer unavailable and so on. With `?release_id=` it checks that
   one release only.
 
+### Fixed
+
+- **An indexer that failed is no longer reported as having dropped the release.** Prowlarr answers
+  a timeout, a server error or a lost login with an empty result. Both the scheduled re-grab check
+  and the manual refresh now ask it whether the indexer failed before saying the release is gone.
+
 ## [0.21.3] - 2026-12-23
 
 ### Fixed

@@ -1499,12 +1499,14 @@ export interface components {
          *       the release already has.
          *     - `indexer_unavailable`: the indexer did not answer, Prowlarr has it
          *       disabled or blocked, or Prowlarr's list of indexers could not be read.
+         *       An empty search counts as no answer when Prowlarr noted a failure of
+         *       the indexer during it, or cannot be asked whether it did.
          *     - `indexer_unknown`: Prowlarr no longer has the indexer.
          *     - `unreadable`: the torrent or its info hash could not be read.
          *     - `failed`: any other error, including handing the torrent to the
-         *       download client.
+         *       download client, or the release's own download has failed.
          *     - `not_checkable`: not from an indexer (own torrent file, magnet).
-         *     - `in_progress`: not downloaded yet.
+         *     - `in_progress`: pending or still downloading.
          *     - `not_allowed`: the caller may not change this release.
          * @enum {string}
          */

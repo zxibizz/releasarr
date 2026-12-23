@@ -167,6 +167,8 @@ class RefreshRequestReleasesUseCase:
                 outcome = ReleaseCheckOutcome.NOT_ALLOWED
             elif not is_regrabbable(release):
                 outcome = ReleaseCheckOutcome.NOT_CHECKABLE
+            elif release.status is ReleaseStatus.FAILED:
+                outcome = ReleaseCheckOutcome.FAILED
             elif release.status is not ReleaseStatus.COMPLETED:
                 outcome = ReleaseCheckOutcome.IN_PROGRESS
             else:

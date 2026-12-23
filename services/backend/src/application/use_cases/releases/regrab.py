@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlparse
 
@@ -54,6 +54,9 @@ from src.domain.enums import (
 
 if TYPE_CHECKING:
     from loguru import Logger
+
+# Prowlarr stamps a failure with its own clock, which need not agree with this one.
+FAILURE_CLOCK_SKEW = timedelta(seconds=5)
 
 
 def is_regrabbable(release: ReleaseRecord) -> bool:
@@ -216,21 +219,18 @@ class ReleaseRegrapper:
             return ReleaseCheckOutcome.INDEXER_UNAVAILABLE
 
         indexer_id = indexer.indexer_id
+        started_at = self._clock()
         try:
             results = await self._search_service.search(query, indexer_id=indexer_id)
         except ReleaseSearchUnavailableError as exc:
-            # An indexer that is banned or not responding is an expected, transient
-            # condition rather than a bug, but the request it would have updated is
-            # left stale, which is worth surfacing on that request's activity log.
-            self._log_for_requests(
-                self._logger.warning,
-                "Could not check for updates: indexer unavailable",
-                release,
-                release_name=release.name,
-                error=str(exc),
-            )
-            await self._write_regrab_warning(release, reason=str(exc))
-            return ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+            return await self._report_unanswered(release, reason=str(exc))
+
+        if not results.results:
+            # Prowlarr answers a timeout, a server error or a lost login with an
+            # empty list too, and only notes the failure against the indexer.
+            reason = await self._failure_during_search(indexer, started_at)
+            if reason is not None:
+                return await self._report_unanswered(release, reason=reason)
 
         await self._write_regrab_warning(release, reason=None)
 
@@ -532,6 +532,47 @@ class ReleaseRegrapper:
             release,
             file_ids=wanted if wanted and not mapped else None,
         )
+
+    async def _report_unanswered(self, release: ReleaseRecord, reason: str) -> ReleaseCheckOutcome:
+        """Record that the release's indexer gave no answer to go by.
+
+        An indexer that is banned or not responding is an expected, transient
+        condition rather than a bug, but the request it would have updated is
+        left stale, which is worth surfacing on that request's activity log.
+        """
+
+        self._log_for_requests(
+            self._logger.warning,
+            "Could not check for updates: indexer unavailable",
+            release,
+            release_name=release.name,
+            error=reason,
+        )
+        await self._write_regrab_warning(release, reason=reason)
+        return ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+
+    async def _failure_during_search(
+        self, indexer: IndexerRecord, started_at: datetime
+    ) -> str | None:
+        """Why an empty result cannot be taken as the indexer's answer, or None.
+
+        The list is read again because the one in hand predates the search. A
+        list that cannot be read leaves nothing to vouch for the empty result.
+        """
+
+        indexers = await self.indexers_by_name() or {}
+        current = next(
+            (item for item in indexers.values() if item.indexer_id == indexer.indexer_id), None
+        )
+        if current is None:
+            return f"could not confirm that indexer {indexer.name} answered the search"
+        unusable = self._unusable_reason(current)
+        if unusable is not None:
+            return unusable
+        failed_at = current.most_recent_failure
+        if failed_at is not None and failed_at >= started_at - FAILURE_CLOCK_SKEW:
+            return f"indexer {indexer.name} failed during the search"
+        return None
 
     def _unusable_reason(self, indexer: IndexerRecord) -> str | None:
         """Why this indexer cannot answer a search right now, or None if it can."""

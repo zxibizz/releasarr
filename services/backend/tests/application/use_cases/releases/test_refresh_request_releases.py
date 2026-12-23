@@ -8,7 +8,7 @@ out of date because its indexer replaced the torrent.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -42,7 +42,7 @@ from src.application.use_cases.releases.refresh_request_releases import (
 from src.application.use_cases.releases.regrab import ReleaseRegrapper
 from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
-from src.domain.enums import ReleaseCheckOutcome, ReleaseStatus
+from src.domain.enums import ReleaseCheckOutcome, ReleaseStatus, RequestWarningCode
 from tests.builders import stub_auto_mapper, stub_recompute_state, stub_warning_repository
 from tests.fakes import (
     UnusedIndexerDirectoryCalls,
@@ -668,3 +668,88 @@ async def test_naming_a_release_the_request_does_not_have_is_a_not_found() -> No
 
     assert harness.search.queries == []
     assert harness.download.looked_up == []
+
+
+def directory_answering(*answers: object) -> FakeIndexerDirectory:
+    """A directory whose list changes from one read to the next."""
+
+    directory = FakeIndexerDirectory()
+    directory.list_indexers = AsyncMock(side_effect=list(answers))
+    return directory
+
+
+def warnings_written(harness: Harness) -> dict[RequestWarningCode, list[Any]]:
+    return {
+        call.args[0]: [row.code for row in call.args[2]]
+        for call in harness.warnings.replace_for_releases.await_args_list
+    }
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        [replace(INDEXER_RUTRACKER, most_recent_failure=datetime(2999, 1, 1, tzinfo=UTC))],
+        [replace(INDEXER_RUTRACKER, disabled_till=datetime(2999, 1, 1, tzinfo=UTC))],
+        ConnectionError("refused"),
+        [],
+    ],
+    ids=["failed-during-the-search", "blocked", "list-unreadable", "gone-from-the-list"],
+)
+async def test_an_empty_result_from_a_failing_indexer_is_not_a_delisting(after: object) -> None:
+    harness = build_harness([finished()], directory=directory_answering([INDEXER_RUTRACKER], after))
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+
+    # The warning is raised rather than cleared, and nothing is said about the listing.
+    assert warnings_written(harness) == {
+        RequestWarningCode.REGRAB_INDEXER_UNAVAILABLE: [
+            RequestWarningCode.REGRAB_INDEXER_UNAVAILABLE
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [
+        (timedelta(seconds=2), ReleaseCheckOutcome.INDEXER_UNAVAILABLE),
+        (timedelta(minutes=1), ReleaseCheckOutcome.NOT_LISTED),
+    ],
+    ids=["within-the-clock-skew", "old"],
+)
+async def test_only_a_failure_as_recent_as_the_search_counts(
+    age: timedelta, expected: ReleaseCheckOutcome
+) -> None:
+    failed = replace(INDEXER_RUTRACKER, most_recent_failure=datetime.now(UTC) - age)
+    harness = build_harness([finished()], directory=FakeIndexerDirectory([failed]))
+
+    assert await outcome_of(harness) is expected
+
+    listing = warnings_written(harness).get(RequestWarningCode.RELEASE_NOT_LISTED)
+    assert listing == (
+        [RequestWarningCode.RELEASE_NOT_LISTED]
+        if expected is ReleaseCheckOutcome.NOT_LISTED
+        else None
+    )
+
+
+async def test_a_result_without_the_release_needs_no_second_look() -> None:
+    directory = directory_answering([INDEXER_RUTRACKER])
+    harness = build_harness(
+        [finished()], match=replace(make_match(), release_id="rel-other"), directory=directory
+    )
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.NOT_LISTED
+    directory.list_indexers.assert_awaited_once()
+
+
+async def test_a_release_whose_download_failed_is_reported_as_failed() -> None:
+    harness = build_harness([make_release(status=ReleaseStatus.FAILED)])
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.FAILED
+    assert harness.search.queries == []
+
+
+async def test_a_pending_release_is_reported_as_in_progress() -> None:
+    harness = build_harness([make_release(status=ReleaseStatus.PENDING)])
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.IN_PROGRESS
