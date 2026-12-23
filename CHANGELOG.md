@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Checking a request for updates says what each release came to.**
+  `POST /requests/{id}/releases/refresh` answers with `checks`, one entry per release: replaced, up
+  to date, gone from its indexer, indexer unavailable and so on. With `?release_id=` it checks that
+  one release only.
+
 ## [0.21.3] - 2026-12-23
 
 ### Fixed

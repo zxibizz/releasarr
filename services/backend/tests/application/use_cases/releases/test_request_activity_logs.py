@@ -35,7 +35,7 @@ from src.application.use_cases.releases.search_release_sources import SearchRele
 from src.application.use_cases.releases.update_file_mappings import (
     UpdateReleaseFileMappingsUseCase,
 )
-from src.domain.enums import ReleaseStatus
+from src.domain.enums import ReleaseCheckOutcome, ReleaseStatus
 from tests.builders import (
     stub_auto_mapper,
     stub_enqueue_sync,
@@ -328,7 +328,7 @@ async def test_a_check_that_finds_no_change_logs_against_the_request(
         CheckSearchService([make_indexer_result(release, info_hash=release.info_hash)])
     )
 
-    assert await regrapper.regrab(release, INDEXERS_BY_NAME) is False
+    assert await regrapper.regrab(release, INDEXERS_BY_NAME) is ReleaseCheckOutcome.UP_TO_DATE
 
     outcomes = [
         record
@@ -363,7 +363,7 @@ async def test_a_check_the_indexer_no_longer_answers_for_logs_against_the_reques
     release = replace(make_checkable_release(), search_query="Show S01")
     regrapper = build_regrapper(CheckSearchService([]))
 
-    assert await regrapper.regrab(release, INDEXERS_BY_NAME) is False
+    assert await regrapper.regrab(release, INDEXERS_BY_NAME) is ReleaseCheckOutcome.NOT_LISTED
 
     misses = [
         record
@@ -386,7 +386,7 @@ async def test_a_successful_regrab_logs_against_the_request(
         CheckSearchService([make_indexer_result(release, info_hash="NEWHASH")])
     )
 
-    assert await regrapper.regrab(release, INDEXERS_BY_NAME) is True
+    assert await regrapper.regrab(release, INDEXERS_BY_NAME) is ReleaseCheckOutcome.REPLACED
 
     regrabs = [
         record

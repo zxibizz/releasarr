@@ -104,6 +104,8 @@ class RefreshRequestReleasesCommand:
     # downloads: an out-of-scope request has to be refused before that happens,
     # and the route has no way to know the owner without reading the row first.
     scope: RequestScope
+    # Narrows the check to one of the request's releases.
+    release_id: str | None = None
 
 
 __all__ = [

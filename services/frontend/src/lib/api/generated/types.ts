@@ -467,6 +467,10 @@ export interface paths {
          *     release already has is refused - nothing is queued or rewritten - and
          *     the release is flagged instead. A replacement whose file list cannot be
          *     read (a magnet-only result) is downloaded without that reconciliation.
+         *
+         *     `checks` says what each release considered came to. With `release_id`
+         *     both passes are limited to that release, so a client can check them one
+         *     at a time; `releases` still lists all of the request's.
          */
         post: operations["refreshRequestReleases"];
         delete?: never;
@@ -1477,7 +1481,34 @@ export interface components {
             releases: components["schemas"]["Release"][];
             statuses_updated: number;
             regrabbed: number;
+            /** @description One entry per release considered. */
+            checks: components["schemas"]["ReleaseCheck"][];
         };
+        /** @description What checking one release for a newer version came to. */
+        ReleaseCheck: {
+            release_id: string;
+            outcome: components["schemas"]["ReleaseCheckOutcome"];
+            /** @description The indexer the release came from; null for a release that came from none. */
+            indexer: string | null;
+        };
+        /**
+         * @description - `replaced`: a new version was queued for download.
+         *     - `up_to_date`: the indexer has the same torrent.
+         *     - `not_listed`: the indexer answered, without this release.
+         *     - `files_missing`: there is a new version, refused because it lacks files
+         *       the release already has.
+         *     - `indexer_unavailable`: the indexer did not answer, Prowlarr has it
+         *       disabled or blocked, or Prowlarr's list of indexers could not be read.
+         *     - `indexer_unknown`: Prowlarr no longer has the indexer.
+         *     - `unreadable`: the torrent or its info hash could not be read.
+         *     - `failed`: any other error, including handing the torrent to the
+         *       download client.
+         *     - `not_checkable`: not from an indexer (own torrent file, magnet).
+         *     - `in_progress`: not downloaded yet.
+         *     - `not_allowed`: the caller may not change this release.
+         * @enum {string}
+         */
+        ReleaseCheckOutcome: "replaced" | "up_to_date" | "not_listed" | "files_missing" | "indexer_unavailable" | "indexer_unknown" | "unreadable" | "failed" | "not_checkable" | "in_progress" | "not_allowed";
         /**
          * @description A condition worth surfacing but not worth blocking on. Shared between release-scoped and request-scoped warnings, since both are stored as the same (request, release, code) row.
          * @enum {string}
@@ -3825,7 +3856,10 @@ export interface operations {
     };
     refreshRequestReleases: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Check this one release of the request only. Not encoded. */
+                release_id?: string;
+            };
             header?: never;
             path: {
                 /** @description Unique identifier for a media request. */
@@ -3845,9 +3879,9 @@ export interface operations {
                 };
             };
             /**
-             * @description None of the request's releases is the caller's to change
-             *     (`release_shared`). Of several, the ones that are not are left out of
-             *     the second pass.
+             * @description None of the request's releases is the caller's to change, or the one
+             *     named by `release_id` is not (`release_shared`). Of several, the ones
+             *     that are not are reported as `not_allowed` and not looked up.
              */
             403: {
                 headers: {
@@ -3857,7 +3891,10 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Request not found. */
+            /**
+             * @description Request not found, or `release_id` is not one of its releases
+             *     (`release_not_found`).
+             */
             404: {
                 headers: {
                     [name: string]: unknown;

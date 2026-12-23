@@ -34,6 +34,7 @@ from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredE
 from src.application.use_cases.releases.dto import (
     AsyncOperationDTO,
     IndexerSearchFailureDTO,
+    ReleaseCheckDTO,
     ReleaseDTO,
     ReleaseFileDTO,
     ReleaseFileMappingDTO,
@@ -57,7 +58,12 @@ from src.application.use_cases.releases.exceptions import (
     ReleaseTorrentUnavailableError,
 )
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
-from src.domain.enums import ReleaseFileSkipReason, ReleaseStatus, RequestWarningCode
+from src.domain.enums import (
+    ReleaseCheckOutcome,
+    ReleaseFileSkipReason,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 
 API_KEY_HEADER: dict[str, str] = {}
 
@@ -789,7 +795,15 @@ async def test_missing_api_key_returns_401(api_client: AsyncClient) -> None:
 async def test_refresh_request_releases_returns_the_refreshed_list(
     api_client: AsyncClient,
 ) -> None:
-    dto = ReleaseRefreshDTO(releases=[make_release_dto()], statuses_updated=1, regrabbed=2)
+    dto = ReleaseRefreshDTO(
+        releases=[make_release_dto()],
+        statuses_updated=1,
+        regrabbed=2,
+        checks=[
+            ReleaseCheckDTO("rel-1", ReleaseCheckOutcome.REPLACED, "RuTracker"),
+            ReleaseCheckDTO("rel-2", ReleaseCheckOutcome.NOT_CHECKABLE, None),
+        ],
+    )
 
     class FakeRefresh:
         def __init__(self) -> None:
@@ -812,7 +826,12 @@ async def test_refresh_request_releases_returns_the_refreshed_list(
     assert body["statuses_updated"] == 1
     assert body["regrabbed"] == 2
     assert [release["id"] for release in body["releases"]] == ["rel-1"]
+    assert body["checks"] == [
+        {"release_id": "rel-1", "outcome": "replaced", "indexer": "RuTracker"},
+        {"release_id": "rel-2", "outcome": "not_checkable", "indexer": None},
+    ]
     assert fake_refresh.commands[0].request_id == "req-1"
+    assert fake_refresh.commands[0].release_id is None
 
 
 @pytest.mark.asyncio
@@ -825,7 +844,7 @@ async def test_refresh_request_releases_passes_the_callers_scope(
 
         async def execute(self, command):
             self.commands.append(command)
-            return ReleaseRefreshDTO(releases=[], statuses_updated=0, regrabbed=0)
+            return ReleaseRefreshDTO(releases=[], statuses_updated=0, regrabbed=0, checks=[])
 
     fake_refresh = FakeRefresh()
 

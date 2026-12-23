@@ -622,6 +622,8 @@ NAMED_IN_THE_QUERY_OR_BODY = {
     ("POST", "/releases", "request_ids"),
     ("PUT", "/releases/{releaseId}/files/mapping", "request_id"),
     ("POST", "/requests/{requestId}/releases/download", "release_id"),
+    # Only ever one of the releases of the request in the path.
+    ("POST", "/requests/{requestId}/releases/refresh", "release_id"),
     # Open to whoever may read every log there is.
     ("GET", "/logs", "request_id"),
 }

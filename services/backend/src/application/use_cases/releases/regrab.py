@@ -44,7 +44,13 @@ from src.application.utility.release_parsing import extra_file_checker
 from src.application.utility.torrent import parse_torrent
 from src.application.utility.torrent_files import reconcile_release_files
 from src.core.logging import get_logger
-from src.domain.enums import IndexerHealth, LogComponent, ReleaseStatus, RequestWarningCode
+from src.domain.enums import (
+    IndexerHealth,
+    LogComponent,
+    ReleaseCheckOutcome,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 
 if TYPE_CHECKING:
     from loguru import Logger
@@ -100,22 +106,25 @@ class ReleaseRegrapper:
         self._logger = logger or get_logger(LogComponent.USECASE_REGRAB)
         self._clock = clock or (lambda: datetime.now(UTC))
 
-    async def indexers_by_name(self) -> dict[str, IndexerRecord]:
+    async def indexers_by_name(self) -> dict[str, IndexerRecord] | None:
         """Map a release's stored indexer name back to Prowlarr's own record.
 
         Best-effort: a release older than the indexer list, or Prowlarr being
         briefly unreachable, should not stop every re-grab check from running.
         A release with no entry here is skipped rather than searched for
         unscoped, because that is the search that queries every tracker at once.
+
+        None when there was no list to read at all, which says nothing about
+        whether Prowlarr still has a release's indexer.
         """
 
         if not self._directory.is_configured:
-            return {}
+            return None
         try:
             indexers = await self._directory.list_indexers()
         except Exception as exc:
             self._logger.warning("Failed to list indexers for regrab scoping", error=str(exc))
-            return {}
+            return None
         return {indexer.name.lower(): indexer for indexer in indexers}
 
     def _log_for_requests(
@@ -137,14 +146,16 @@ class ReleaseRegrapper:
             log(message, request_id=request_id, release_id=release.id, **fields)
 
     async def regrab(
-        self, release: ReleaseRecord, indexers_by_name: dict[str, IndexerRecord]
-    ) -> bool:
+        self, release: ReleaseRecord, indexers_by_name: dict[str, IndexerRecord] | None
+    ) -> ReleaseCheckOutcome:
         """Check one release, re-downloading it when the indexer replaced it.
 
-        Returns whether a new download was queued. Every way out of here logs
-        against the release's requests: a check that found nothing to do is still
-        the answer to "what happened to this request", and the sweep runs on its
-        own schedule over releases nobody is watching.
+        Returns what the check came to; only `REPLACED` means a new download was
+        queued. A replacement refused over missing files raises
+        `ReleaseRegrabRejectedError` instead. Every way out of here logs against
+        the release's requests: a check that found nothing to do is still the
+        answer to "what happened to this request", and the sweep runs on its own
+        schedule over releases nobody is watching.
         """
 
         # Search Prowlarr for the specific release. Only the indexer it
@@ -155,7 +166,9 @@ class ReleaseRegrapper:
         # none predates that column and can only be looked up by its name.
         query = release.search_query or release.name
         indexer = (
-            indexers_by_name.get(release.torrent_source.lower()) if release.torrent_source else None
+            indexers_by_name.get(release.torrent_source.lower())
+            if indexers_by_name and release.torrent_source
+            else None
         )
 
         # The check itself, not just its outcome: a request's activity view
@@ -181,7 +194,11 @@ class ReleaseRegrapper:
                 release_name=release.name,
                 indexer=release.torrent_source,
             )
-            return False
+            return (
+                ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+                if indexers_by_name is None
+                else ReleaseCheckOutcome.INDEXER_UNKNOWN
+            )
 
         unusable = self._unusable_reason(indexer)
         if unusable is not None:
@@ -196,7 +213,7 @@ class ReleaseRegrapper:
                 reason=unusable,
             )
             await self._write_regrab_warning(release, reason=unusable)
-            return False
+            return ReleaseCheckOutcome.INDEXER_UNAVAILABLE
 
         indexer_id = indexer.indexer_id
         try:
@@ -213,7 +230,7 @@ class ReleaseRegrapper:
                 error=str(exc),
             )
             await self._write_regrab_warning(release, reason=str(exc))
-            return False
+            return ReleaseCheckOutcome.INDEXER_UNAVAILABLE
 
         await self._write_regrab_warning(release, reason=None)
 
@@ -232,7 +249,7 @@ class ReleaseRegrapper:
                 results=len(results.results),
             )
             await self._write_not_listed_warning(release, indexer=release.torrent_source)
-            return False
+            return ReleaseCheckOutcome.NOT_LISTED
 
         # The release is still listed, so a row an earlier check left behind is
         # cleared here rather than on any valid response: an indexer that
@@ -259,7 +276,7 @@ class ReleaseRegrapper:
                     release_name=release.name,
                     error=str(exc),
                 )
-                return False
+                return ReleaseCheckOutcome.UNREADABLE
 
         if not new_hash:
             # Neither link the indexer reported yielded a hash, so there is nothing
@@ -271,7 +288,7 @@ class ReleaseRegrapper:
                 release_name=release.name,
                 indexer=release.torrent_source,
             )
-            return False
+            return ReleaseCheckOutcome.UNREADABLE
 
         # Compare hashes (case insensitive)
         current_hash = release.info_hash
@@ -284,7 +301,7 @@ class ReleaseRegrapper:
                 indexer=release.torrent_source,
                 info_hash=current_hash,
             )
-            return False
+            return ReleaseCheckOutcome.UP_TO_DATE
 
         request_ids = release.request_ids or ["unknown"]
 
@@ -347,7 +364,7 @@ class ReleaseRegrapper:
                 release_name=match.release_name,
                 new_hash=new_hash.upper(),
             )
-            return False
+            return ReleaseCheckOutcome.FAILED
 
         if reconciliation is not None:
             await self._settle_files(release, reconciliation)
@@ -375,7 +392,7 @@ class ReleaseRegrapper:
                 error=str(exc),
             )
 
-        return True
+        return ReleaseCheckOutcome.REPLACED
 
     async def _read_replacement_files(
         self,

@@ -27,7 +27,7 @@ from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.exceptions import ReleaseRegrabRejectedError
 from src.application.use_cases.releases.regrab import ReleaseRegrapper
 from src.application.utility.file_matcher import ReleaseFileMatcher
-from src.domain.enums import MediaType, ReleaseStatus, RequestWarningCode
+from src.domain.enums import MediaType, ReleaseCheckOutcome, ReleaseStatus, RequestWarningCode
 from tests.builders import stub_media_request_repository, stub_recompute_state
 from tests.fakes import (
     NO_GRABBERS,
@@ -314,7 +314,7 @@ async def test_a_replacement_adds_its_new_files_and_maps_only_those() -> None:
         release, INDEXERS_BY_NAME
     )
 
-    assert regrab is True
+    assert regrab is ReleaseCheckOutcome.REPLACED
     assert download_service.calls == [RELEASE_ID]
 
     reconciliation = repository.reconciliations[0]
@@ -401,7 +401,7 @@ async def test_an_unreadable_file_list_leaves_the_stored_files_alone() -> None:
         release, INDEXERS_BY_NAME
     )
 
-    assert regrab is True
+    assert regrab is ReleaseCheckOutcome.REPLACED
     assert download_service.calls == [RELEASE_ID]
     assert repository.reconciliations == []
     assert search_service.fetches == [TORRENT_URL]

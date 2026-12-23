@@ -11,6 +11,7 @@ from src.schemas.base import APIModel
 from src.schemas.common import PaginatedResponse
 from src.schemas.enums import (
     ExistingReleasesAction,
+    ReleaseCheckOutcome,
     ReleaseFileSkipReason,
     ReleaseStatus,
     RequestWarningCode,
@@ -82,12 +83,21 @@ class ReleasesResponse(PaginatedResponse):
     releases: list[Release]
 
 
+class ReleaseCheck(APIModel):
+    """What checking one release for a newer version came to."""
+
+    release_id: str
+    outcome: ReleaseCheckOutcome
+    indexer: str | None
+
+
 class ReleaseRefreshResponse(APIModel):
     """The outcome of checking a request's releases on demand."""
 
     releases: list[Release]
     statuses_updated: int
     regrabbed: int
+    checks: list[ReleaseCheck]
 
 
 class ReleaseFileMappingInput(APIModel):
@@ -200,6 +210,7 @@ __all__ = [
     "ManualReleaseRequest",
     "MovieFileRequestMapping",
     "Release",
+    "ReleaseCheck",
     "ReleaseDownloadRequest",
     "ReleaseFile",
     "ReleaseFileMappingInput",

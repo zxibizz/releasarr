@@ -1284,9 +1284,19 @@ paths:
         release already has is refused - nothing is queued or rewritten - and
         the release is flagged instead. A replacement whose file list cannot be
         read (a magnet-only result) is downloaded without that reconciliation.
+
+        `checks` says what each release considered came to. With `release_id`
+        both passes are limited to that release, so a client can check them one
+        at a time; `releases` still lists all of the request's.
       operationId: refreshRequestReleases
       parameters:
         - $ref: '#/components/parameters/RequestId'
+        - name: release_id
+          in: query
+          required: false
+          description: Check this one release of the request only. Not encoded.
+          schema:
+            type: string
       responses:
         '200':
           description: The request's releases as they stand once both passes have run.
@@ -1296,15 +1306,17 @@ paths:
                 $ref: '#/components/schemas/ReleaseRefreshResponse'
         '403':
           description: |
-            None of the request's releases is the caller's to change
-            (`release_shared`). Of several, the ones that are not are left out of
-            the second pass.
+            None of the request's releases is the caller's to change, or the one
+            named by `release_id` is not (`release_shared`). Of several, the ones
+            that are not are reported as `not_allowed` and not looked up.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Request not found.
+          description: |
+            Request not found, or `release_id` is not one of its releases
+            (`release_not_found`).
           content:
             application/json:
               schema:
@@ -3542,7 +3554,7 @@ components:
             looked at by an import.
     ReleaseRefreshResponse:
       type: object
-      required: [releases, statuses_updated, regrabbed]
+      required: [releases, statuses_updated, regrabbed, checks]
       description: >-
         What one on-demand check of a request's releases did. `statuses_updated`
         counts the releases whose live stats moved, `regrabbed` the ones the
@@ -3556,6 +3568,55 @@ components:
           type: integer
         regrabbed:
           type: integer
+        checks:
+          type: array
+          description: One entry per release considered.
+          items:
+            $ref: '#/components/schemas/ReleaseCheck'
+    ReleaseCheck:
+      type: object
+      required: [release_id, outcome, indexer]
+      description: What checking one release for a newer version came to.
+      properties:
+        release_id:
+          type: string
+        outcome:
+          $ref: '#/components/schemas/ReleaseCheckOutcome'
+        indexer:
+          type: string
+          nullable: true
+          description: >-
+            The indexer the release came from; null for a release that came from
+            none.
+    ReleaseCheckOutcome:
+      type: string
+      description: |
+        - `replaced`: a new version was queued for download.
+        - `up_to_date`: the indexer has the same torrent.
+        - `not_listed`: the indexer answered, without this release.
+        - `files_missing`: there is a new version, refused because it lacks files
+          the release already has.
+        - `indexer_unavailable`: the indexer did not answer, Prowlarr has it
+          disabled or blocked, or Prowlarr's list of indexers could not be read.
+        - `indexer_unknown`: Prowlarr no longer has the indexer.
+        - `unreadable`: the torrent or its info hash could not be read.
+        - `failed`: any other error, including handing the torrent to the
+          download client.
+        - `not_checkable`: not from an indexer (own torrent file, magnet).
+        - `in_progress`: not downloaded yet.
+        - `not_allowed`: the caller may not change this release.
+      enum:
+        - replaced
+        - up_to_date
+        - not_listed
+        - files_missing
+        - indexer_unavailable
+        - indexer_unknown
+        - unreadable
+        - failed
+        - not_checkable
+        - in_progress
+        - not_allowed
     RequestWarningCode:
       type: string
       description: >-

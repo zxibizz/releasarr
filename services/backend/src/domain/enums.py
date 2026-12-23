@@ -44,6 +44,28 @@ class ReleaseStatus(StrEnum):
     FAILED = "failed"
 
 
+class ReleaseCheckOutcome(StrEnum):
+    """What checking one release for a newer version came to."""
+
+    REPLACED = "replaced"
+    UP_TO_DATE = "up_to_date"
+    # The indexer answered, and the release was not in the answer.
+    NOT_LISTED = "not_listed"
+    # A newer version dropped files the release already has, so it was refused.
+    FILES_MISSING = "files_missing"
+    # No answer from the indexer, or Prowlarr will not ask it for now.
+    INDEXER_UNAVAILABLE = "indexer_unavailable"
+    # Prowlarr no longer has the indexer the release came from.
+    INDEXER_UNKNOWN = "indexer_unknown"
+    # The indexer's torrent, or its info hash, could not be read.
+    UNREADABLE = "unreadable"
+    FAILED = "failed"
+    # Hand-supplied: there is no indexer to ask.
+    NOT_CHECKABLE = "not_checkable"
+    IN_PROGRESS = "in_progress"
+    NOT_ALLOWED = "not_allowed"
+
+
 class ReleaseFileSkipReason(StrEnum):
     """Why an export left a mapped release file out."""
 

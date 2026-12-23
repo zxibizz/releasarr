@@ -9,14 +9,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from torrentool.api import Torrent
 
 from src.application.interfaces.indexers import IndexerRecord
 from src.application.interfaces.media_requests import MediaRequestRecord
 from src.application.interfaces.releases import (
     QueuedDownload,
+    ReleaseFileRecord,
     ReleaseRecord,
     ReleaseSearchResultRecord,
     ReleaseSearchResults,
@@ -26,15 +31,18 @@ from src.application.interfaces.releases import (
 from src.application.use_cases.auth.permissions import RequestScope
 from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredError
 from src.application.use_cases.releases.commands import RefreshRequestReleasesCommand
-from src.application.use_cases.releases.dto import ReleaseRefreshDTO
-from src.application.use_cases.releases.exceptions import QbittorrentNotConfiguredError
+from src.application.use_cases.releases.dto import ReleaseCheckDTO, ReleaseRefreshDTO
+from src.application.use_cases.releases.exceptions import (
+    QbittorrentNotConfiguredError,
+    ReleaseNotFoundError,
+)
 from src.application.use_cases.releases.refresh_request_releases import (
     RefreshRequestReleasesUseCase,
 )
 from src.application.use_cases.releases.regrab import ReleaseRegrapper
 from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
-from src.domain.enums import ReleaseStatus
+from src.domain.enums import ReleaseCheckOutcome, ReleaseStatus
 from tests.builders import stub_auto_mapper, stub_recompute_state, stub_warning_repository
 from tests.fakes import (
     UnusedIndexerDirectoryCalls,
@@ -237,11 +245,14 @@ class Harness:
     warnings: Any
     recompute: Any
 
-    async def refresh(self, scope: RequestScope | None = None) -> ReleaseRefreshDTO:
+    async def refresh(
+        self, scope: RequestScope | None = None, release_id: str | None = None
+    ) -> ReleaseRefreshDTO:
         return await self.use_case.execute(
             RefreshRequestReleasesCommand(
                 request_id=REQUEST_ID,
                 scope=scope or RequestScope.unrestricted(),
+                release_id=release_id,
             )
         )
 
@@ -256,6 +267,7 @@ def build_harness(
     download_configured: bool = True,
     search_configured: bool = True,
     request_found: bool = True,
+    directory: FakeIndexerDirectory | None = None,
 ) -> Harness:
     repository = FakeReleaseRepository(releases)
     search = FakeSearchService(match, error=search_error, is_configured=search_configured)
@@ -270,7 +282,7 @@ def build_harness(
         auto_mapper=stub_auto_mapper(),
         warning_repository=warnings,
         recompute_state=recompute,
-        directory=FakeIndexerDirectory([INDEXER_RUTRACKER]),
+        directory=directory or FakeIndexerDirectory([INDEXER_RUTRACKER]),
     )
 
     request_repository = FakeRequestRepository(
@@ -495,3 +507,164 @@ async def test_prowlarr_is_required() -> None:
 
     with pytest.raises(ProwlarrNotConfiguredError):
         await harness.refresh()
+
+
+def finished(**overrides: Any) -> ReleaseRecord:
+    return make_release(status=ReleaseStatus.COMPLETED, **overrides)
+
+
+async def outcome_of(harness: Harness) -> ReleaseCheckOutcome:
+    [check] = (await harness.refresh()).checks
+    return check.outcome
+
+
+@pytest.mark.parametrize(
+    ("match", "expected"),
+    [
+        (make_match(), ReleaseCheckOutcome.REPLACED),
+        (make_match("magnet:?xt=urn:btih:OLDHASH"), ReleaseCheckOutcome.UP_TO_DATE),
+        (None, ReleaseCheckOutcome.NOT_LISTED),
+        # Neither a magnet hash nor a torrent file to read one from.
+        (make_match(""), ReleaseCheckOutcome.UNREADABLE),
+        # A torrent file that cannot be fetched.
+        (
+            replace(make_match(""), torrent_file_url="https://tracker.example/1.torrent"),
+            ReleaseCheckOutcome.UNREADABLE,
+        ),
+    ],
+)
+async def test_the_check_reports_what_the_indexer_answered(
+    match: ReleaseSearchResultRecord | None, expected: ReleaseCheckOutcome
+) -> None:
+    harness = build_harness([finished()], match=match)
+
+    dto = await harness.refresh()
+
+    assert dto.checks == [ReleaseCheckDTO(RELEASE_ID, expected, "RuTracker")]
+    assert dto.regrabbed == (expected is ReleaseCheckOutcome.REPLACED)
+
+
+async def test_a_replacement_without_the_files_one_has_is_reported_as_refused() -> None:
+    release = finished()
+    release.files = [ReleaseFileRecord("f1", "Episode.mkv", size_bytes=1, path=None, mapping=None)]
+    match = replace(make_match(), torrent_file_url="https://tracker.example/1.torrent")
+    harness = build_harness([release], match=match)
+    with TemporaryDirectory() as directory:
+        other = Path(directory) / "Other.mkv"
+        other.write_bytes(b"x" * 1024)
+        content = Torrent.create_from(other).to_string()
+    harness.search.fetch_torrent = AsyncMock(return_value=content)
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.FILES_MISSING
+    assert harness.download.downloads == []
+
+
+@pytest.mark.parametrize(
+    "indexer",
+    [
+        replace(INDEXER_RUTRACKER, enabled=False),
+        replace(INDEXER_RUTRACKER, disabled_till=datetime(2999, 1, 1, tzinfo=UTC)),
+    ],
+    ids=["disabled", "blocked"],
+)
+async def test_an_indexer_prowlarr_will_not_ask_is_unavailable(indexer: IndexerRecord) -> None:
+    harness = build_harness([finished()], directory=FakeIndexerDirectory([indexer]))
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+    assert harness.search.queries == []
+
+
+async def test_an_indexer_that_does_not_answer_is_unavailable() -> None:
+    error = ReleaseSearchUnavailableError("http://prowlarr.local/?apikey=secret timed out")
+    harness = build_harness([finished()], search_error=error)
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+
+
+async def test_an_indexer_prowlarr_no_longer_has_is_unknown() -> None:
+    other = replace(INDEXER_RUTRACKER, name="Other")
+    harness = build_harness([finished()], directory=FakeIndexerDirectory([other]))
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.INDEXER_UNKNOWN
+
+
+async def test_a_prowlarr_that_cannot_list_its_indexers_is_not_an_unknown_indexer() -> None:
+    directory = FakeIndexerDirectory()
+    directory.list_indexers = AsyncMock(side_effect=ConnectionError("refused"))
+    harness = build_harness([finished()], directory=directory)
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.INDEXER_UNAVAILABLE
+    assert harness.search.queries == []
+
+
+async def test_a_replacement_the_client_would_not_take_is_a_failure() -> None:
+    harness = build_harness([finished()], match=make_match())
+    harness.download.queue_download = AsyncMock(side_effect=RuntimeError("client said no"))
+
+    dto = await harness.refresh()
+
+    assert dto.checks == [ReleaseCheckDTO(RELEASE_ID, ReleaseCheckOutcome.FAILED, "RuTracker")]
+    assert dto.regrabbed == 0
+
+
+@pytest.mark.parametrize("source", ["manual", None])
+async def test_a_hand_supplied_release_is_reported_as_not_checkable(source: str | None) -> None:
+    harness = build_harness([finished(torrent_source=source)])
+
+    dto = await harness.refresh()
+
+    assert dto.checks == [ReleaseCheckDTO(RELEASE_ID, ReleaseCheckOutcome.NOT_CHECKABLE, None)]
+
+
+async def test_a_release_still_in_flight_is_reported_as_in_progress() -> None:
+    harness = build_harness([make_release(status=ReleaseStatus.DOWNLOADING)])
+
+    assert await outcome_of(harness) is ReleaseCheckOutcome.IN_PROGRESS
+
+
+async def test_a_release_one_may_not_change_is_reported_as_not_allowed() -> None:
+    mine = finished(release_id="rel-mine", info_hash="MINE")
+    theirs = finished(release_id="rel-theirs", info_hash="THEIRS")
+    harness = build_harness([mine, theirs])
+
+    async def may_change(scope: RequestScope, release: ReleaseRecord) -> bool:
+        return release.id == "rel-mine"
+
+    harness.use_case._access.may_change = may_change
+
+    dto = await harness.refresh()
+
+    assert [(check.release_id, check.outcome) for check in dto.checks] == [
+        ("rel-mine", ReleaseCheckOutcome.NOT_LISTED),
+        ("rel-theirs", ReleaseCheckOutcome.NOT_ALLOWED),
+    ]
+
+
+async def test_naming_a_release_checks_and_syncs_that_one_alone() -> None:
+    named = finished(release_id="rel-named", info_hash="NAMED")
+    checked = finished(release_id="rel-checked", info_hash="CHECKED")
+    moving = make_release(release_id="rel-moving", info_hash="MOVING")
+    harness = build_harness([checked, named, moving])
+
+    dto = await harness.refresh(release_id="rel-named")
+
+    assert [check.release_id for check in dto.checks] == ["rel-named"]
+    assert len(harness.search.queries) == 1
+    assert harness.download.looked_up == []
+    assert [release.id for release in dto.releases] == ["rel-checked", "rel-named", "rel-moving"]
+
+    dto = await harness.refresh(release_id="rel-moving")
+
+    assert [check.outcome for check in dto.checks] == [ReleaseCheckOutcome.IN_PROGRESS]
+    assert harness.download.looked_up == ["MOVING"]
+    assert len(harness.search.queries) == 1
+
+
+async def test_naming_a_release_the_request_does_not_have_is_a_not_found() -> None:
+    harness = build_harness([finished()], match=make_match())
+
+    with pytest.raises(ReleaseNotFoundError):
+        await harness.refresh(release_id="rel-other")
+
+    assert harness.search.queries == []
+    assert harness.download.looked_up == []

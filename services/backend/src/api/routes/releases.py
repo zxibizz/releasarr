@@ -79,6 +79,7 @@ from src.schemas.releases import (
     IndexerSearchFailure,
     ManualReleaseRequest,
     Release,
+    ReleaseCheck,
     ReleaseDownloadRequest,
     ReleaseFile,
     ReleaseFileMappingSuggestion,
@@ -346,7 +347,7 @@ MANUAL_RELEASE_RESPONSES = error_responses(
 REFRESH_RELEASES_RESPONSES = error_responses(
     {
         status.HTTP_403_FORBIDDEN: _RELEASE_SHARED,
-        status.HTTP_404_NOT_FOUND: "Request not found.",
+        status.HTTP_404_NOT_FOUND: "Request not found, or the release is not one of its own.",
         status.HTTP_503_SERVICE_UNAVAILABLE: ("Prowlarr or qBittorrent is not configured."),
         status.HTTP_500_INTERNAL_SERVER_ERROR: _SERVER_ERROR,
     }
@@ -893,13 +894,20 @@ async def refresh_request_releases(
     request_id: RequestIdParam,
     principal: Principal = Depends(require_user),
     refresh_use_case: RefreshRequestReleasesUseCase = Depends(_refresh_use_case),
+    release_id: str | None = Query(default=None, alias="release_id"),
 ) -> ReleaseRefreshResponse:
-    command = RefreshRequestReleasesCommand(request_id=request_id, scope=principal.change_scope)
+    command = RefreshRequestReleasesCommand(
+        request_id=request_id, scope=principal.change_scope, release_id=release_id
+    )
     dto = await refresh_use_case.execute(command)
     return ReleaseRefreshResponse(
         releases=[_dto_to_release(release) for release in dto.releases],
         statuses_updated=dto.statuses_updated,
         regrabbed=dto.regrabbed,
+        checks=[
+            ReleaseCheck(release_id=check.release_id, outcome=check.outcome, indexer=check.indexer)
+            for check in dto.checks
+        ],
     )
 
 

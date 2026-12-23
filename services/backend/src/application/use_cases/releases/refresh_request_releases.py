@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
+from src.application.interfaces.indexers import IndexerRecord
 from src.application.interfaces.media_requests import MediaRequestRepository
 from src.application.interfaces.releases import (
     ReleaseDownloadService,
@@ -17,9 +18,11 @@ from src.application.interfaces.releases import (
 from src.application.interfaces.request_warnings import RequestWarningRepository
 from src.application.use_cases.indexers.exceptions import ProwlarrNotConfiguredError
 from src.application.use_cases.releases.commands import RefreshRequestReleasesCommand
-from src.application.use_cases.releases.dto import ReleaseRefreshDTO
+from src.application.use_cases.releases.dto import ReleaseCheckDTO, ReleaseRefreshDTO
 from src.application.use_cases.releases.exceptions import (
     QbittorrentNotConfiguredError,
+    ReleaseNotFoundError,
+    ReleaseRegrabRejectedError,
     SharedReleaseError,
 )
 from src.application.use_cases.releases.mappers import record_to_dto
@@ -29,7 +32,7 @@ from src.application.use_cases.requests.access import RequestAccess
 from src.application.use_cases.requests.exceptions import MediaRequestNotFoundError
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.core.logging import get_logger
-from src.domain.enums import LogComponent, ReleaseStatus
+from src.domain.enums import LogComponent, ReleaseCheckOutcome, ReleaseStatus
 
 if TYPE_CHECKING:
     from loguru import Logger
@@ -81,7 +84,9 @@ class RefreshRequestReleasesUseCase:
         if not self._search_service.is_configured:
             raise ProwlarrNotConfiguredError
 
-        releases = await self._release_repository.get_releases_for_requests([command.request_id])
+        releases = await self._releases_to_refresh(command)
+        if command.release_id is not None and not releases:
+            raise ReleaseNotFoundError(command.release_id)
 
         # A re-grab replaces the torrent, which is as much a change to a release as
         # deleting it. What cannot be changed still has its progress read below.
@@ -91,15 +96,14 @@ class RefreshRequestReleasesUseCase:
         if releases and not changeable:
             raise SharedReleaseError(releases[0].id)
 
-        regrabbed = await self._regrab_finished(command.request_id, changeable)
+        checks = await self._check(command.request_id, releases, changeable)
+        regrabbed = sum(check.outcome is ReleaseCheckOutcome.REPLACED for check in checks)
         if regrabbed:
             # A re-grab rewrote those releases' hashes and put them back in flight,
             # so the status pass has to read the rows as they are now: asking about
             # the torrent they used to carry would answer for a download that no
             # longer exists, and skip the one that replaced it.
-            releases = await self._release_repository.get_releases_for_requests(
-                [command.request_id]
-            )
+            releases = await self._releases_to_refresh(command)
 
         statuses_updated = await self._sync_statuses(command.request_id, releases)
 
@@ -121,8 +125,19 @@ class RefreshRequestReleasesUseCase:
         return ReleaseRefreshDTO(
             releases=[record_to_dto(record, warnings) for record, warnings in refreshed],
             statuses_updated=statuses_updated,
-            regrabbed=len(regrabbed),
+            regrabbed=regrabbed,
+            checks=checks,
         )
+
+    async def _releases_to_refresh(
+        self, command: RefreshRequestReleasesCommand
+    ) -> list[ReleaseRecord]:
+        """The request's releases, narrowed to the one named if one was."""
+
+        releases = await self._release_repository.get_releases_for_requests([command.request_id])
+        if command.release_id is None:
+            return releases
+        return [release for release in releases if release.id == command.release_id]
 
     async def _guard_scope(self, command: RefreshRequestReleasesCommand) -> None:
         """Refuse a request the caller may not see, as a 404 rather than a 403.
@@ -135,35 +150,58 @@ class RefreshRequestReleasesUseCase:
         if request is None or not command.scope.permits(request):
             raise MediaRequestNotFoundError(command.request_id)
 
-    async def _regrab_finished(
-        self, request_id: str, releases: list[ReleaseRecord]
-    ) -> list[ReleaseRecord]:
+    async def _check(
+        self,
+        request_id: str,
+        releases: list[ReleaseRecord],
+        changeable: list[ReleaseRecord],
+    ) -> list[ReleaseCheckDTO]:
         """Look every finished release up again, re-downloading replaced torrents."""
 
         indexers_by_name = await self._regrapper.indexers_by_name()
-        regrabbed: list[ReleaseRecord] = []
+        allowed = {release.id for release in changeable}
+        checks: list[ReleaseCheckDTO] = []
 
         for release in releases:
-            if release.status is not ReleaseStatus.COMPLETED or not is_regrabbable(release):
-                continue
-            try:
-                if not await self._regrapper.regrab(release, indexers_by_name):
-                    continue
-            except Exception as exc:
-                # One release the indexer could not answer for must not cost the
-                # request's other releases their refresh.
-                self._logger.opt(exception=exc).warning(
-                    f"Failed to re-grab release: {exc}",
-                    request_id=request_id,
+            if release.id not in allowed:
+                outcome = ReleaseCheckOutcome.NOT_ALLOWED
+            elif not is_regrabbable(release):
+                outcome = ReleaseCheckOutcome.NOT_CHECKABLE
+            elif release.status is not ReleaseStatus.COMPLETED:
+                outcome = ReleaseCheckOutcome.IN_PROGRESS
+            else:
+                outcome = await self._regrab(request_id, release, indexers_by_name)
+            checks.append(
+                ReleaseCheckDTO(
                     release_id=release.id,
-                    release_name=release.name,
-                    error=str(exc),
+                    outcome=outcome,
+                    indexer=release.torrent_source if is_regrabbable(release) else None,
                 )
-                continue
+            )
 
-            regrabbed.append(release)
+        return checks
 
-        return regrabbed
+    async def _regrab(
+        self,
+        request_id: str,
+        release: ReleaseRecord,
+        indexers_by_name: dict[str, IndexerRecord] | None,
+    ) -> ReleaseCheckOutcome:
+        try:
+            return await self._regrapper.regrab(release, indexers_by_name)
+        except Exception as exc:
+            # One release the indexer could not answer for must not cost the
+            # request's other releases their refresh.
+            self._logger.opt(exception=exc).warning(
+                f"Failed to re-grab release: {exc}",
+                request_id=request_id,
+                release_id=release.id,
+                release_name=release.name,
+                error=str(exc),
+            )
+            if isinstance(exc, ReleaseRegrabRejectedError):
+                return ReleaseCheckOutcome.FILES_MISSING
+            return ReleaseCheckOutcome.FAILED
 
     async def _sync_statuses(self, request_id: str, releases: list[ReleaseRecord]) -> int:
         """Write back what the client reports for the releases that can still move.

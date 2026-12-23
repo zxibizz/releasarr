@@ -888,3 +888,20 @@ async def test_a_release_deleted_during_a_regrab_leaves_no_torrent_behind() -> N
 
     assert len(download_service.calls) == 1
     assert download_service.torrents == set()
+
+
+async def test_only_a_replaced_release_counts_as_regrabbed() -> None:
+    """Every other outcome of a check is still a check, and not a re-grab."""
+
+    same = make_release(info_hash="NEWHASH")
+    gone = make_release(release_id="rel-gone", torrent_source="Gone")
+    unlisted = make_release(release_id="rel-unlisted")
+    use_case = build_use_case(
+        FakeReleaseRepository(make_release(), same, gone, unlisted),
+        FakeSearchService(make_match()),
+        FakeDownloadService(),
+    )
+
+    result = await use_case.execute()
+
+    assert (result.checked, result.regrabbed, result.failed) == (4, 1, 0)

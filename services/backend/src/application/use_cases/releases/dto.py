@@ -6,7 +6,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.application.interfaces.release_pages import PageStatus, ReleasePageRecord
-from src.domain.enums import ReleaseFileSkipReason, ReleaseStatus, RequestWarningCode
+from src.domain.enums import (
+    ReleaseCheckOutcome,
+    ReleaseFileSkipReason,
+    ReleaseStatus,
+    RequestWarningCode,
+)
 
 
 @dataclass(slots=True)
@@ -79,12 +84,23 @@ class ReleasesPageDTO:
 
 
 @dataclass(slots=True)
+class ReleaseCheckDTO:
+    """What checking one release for a newer version came to."""
+
+    release_id: str
+    outcome: ReleaseCheckOutcome
+    # None for a release that did not come from an indexer.
+    indexer: str | None
+
+
+@dataclass(slots=True)
 class ReleaseRefreshDTO:
     """What one on-demand check of a request's releases did."""
 
     releases: list[ReleaseDTO]
     statuses_updated: int
     regrabbed: int
+    checks: list[ReleaseCheckDTO]
 
 
 @dataclass(slots=True)

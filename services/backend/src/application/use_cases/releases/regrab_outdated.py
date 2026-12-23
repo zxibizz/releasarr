@@ -21,7 +21,7 @@ from src.application.use_cases.releases.auto_mapping import ReleaseAutoMapper
 from src.application.use_cases.releases.regrab import ReleaseRegrapper
 from src.application.use_cases.requests.recompute_state import RecomputeRequestStateUseCase
 from src.core.logging import get_logger
-from src.domain.enums import LogComponent
+from src.domain.enums import LogComponent, ReleaseCheckOutcome
 
 if TYPE_CHECKING:
     from loguru import Logger
@@ -137,7 +137,8 @@ class RegrabOutdatedReleasesUseCase:
         for release in selected:
             try:
                 await self._wait_for_indexer(release, last_check)
-                if await self._regrapper.regrab(release, indexers_by_name):
+                outcome = await self._regrapper.regrab(release, indexers_by_name)
+                if outcome is ReleaseCheckOutcome.REPLACED:
                     result.regrabbed += 1
                 result.checked += 1
             except Exception as exc:

@@ -709,3 +709,61 @@ async def test_refreshing_only_what_one_may_not_change_is_refused(world: World) 
     # With nothing to refresh there is nothing to refuse.
     await call_release(world, "admin", "DELETE", "", "rel-shared")
     assert (await world.call("alice", "POST", path)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_refreshing_one_release_answers_for_that_release_alone(world: World) -> None:
+    path = "/requests/req-alice/releases/refresh"
+
+    response = await world.call("alice", "POST", f"{path}?release_id=rel-alice")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [check["release_id"] for check in body["checks"]] == ["rel-alice"]
+    assert {release["id"] for release in body["releases"]} == {
+        "rel-alice",
+        "rel-shared",
+        "rel-pack",
+    }
+
+
+@pytest.mark.parametrize("release_id", ["rel-bob", "rel-nowhere", ""])
+@pytest.mark.parametrize("user", ["alice", "admin"])
+@pytest.mark.asyncio
+async def test_refreshing_a_release_of_another_request_is_a_not_found(
+    world: World, user: str, release_id: str
+) -> None:
+    before = await world.state()
+    path = f"/requests/req-alice/releases/refresh?release_id={release_id}"
+
+    response = await world.call(user, "POST", path)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "release_not_found"
+    assert await world.state() == before
+
+
+@pytest.mark.asyncio
+async def test_refreshing_one_shared_release_one_may_not_change_is_refused(world: World) -> None:
+    before = await world.state()
+    path = "/requests/req-alice/releases/refresh?release_id=rel-shared"
+
+    response = await world.call("alice", "POST", path)
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "release_shared"
+    assert await world.state() == before
+    assert (await world.call("admin", "POST", path)).status_code == 200
+
+
+@pytest.mark.parametrize("release_id", ["rel-bob", "rel-nowhere"])
+@pytest.mark.asyncio
+async def test_another_users_request_is_not_found_whatever_release_is_named(
+    world: World, release_id: str
+) -> None:
+    path = f"/requests/req-bob/releases/refresh?release_id={release_id}"
+
+    response = await world.call("alice", "POST", path)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "request_not_found"

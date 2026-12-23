@@ -238,7 +238,8 @@ import shows up in the UI without every page polling.
    request's releases back from qBittorrent, and settling its status, freshness and overlap
    warnings. Refresh is what both halves of a release's life need, scoped to a request and
    without waiting out the task intervals; it needs both integrations, so it answers 503 rather
-   than doing half the job.
+   than doing half the job. The answer says what each release came to (`checks`), and
+   `?release_id=` narrows both passes to one release.
 
    A re-grab also reads the replacement torrent's file list, because the release it rewrites is
    the row the export imports by: files the release already had keep their mappings, files the
