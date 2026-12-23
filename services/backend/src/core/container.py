@@ -7,6 +7,7 @@ changing the FastAPI entrypoint signature.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING
@@ -1022,6 +1023,13 @@ class InfrastructureContainer:
         )
 
 
+# How long clients replaced by a settings change stay open for whoever still holds
+# them. A request is over in minutes at most (searches in under one, an import
+# command wait in five), but a scheduled sweep has no overall deadline: it can sit
+# out that wait release after release. Idle clients cost next to nothing.
+RETIRED_SERVICES_GRACE_SECONDS = 6 * 60 * 60.0
+
+
 @dataclass(init=False)
 class AppContainer:
     # The env/.env layer. Stored overrides layer on top via ``settings_provider``;
@@ -1031,9 +1039,10 @@ class AppContainer:
     def __init__(self, settings: AppSettings) -> None:
         self._env_settings = settings
         self._log_service: LogService = LogService.API
-        # Old service containers awaiting close, retired one refresh after a
-        # settings change so an in-flight request keeps its references.
-        self._retired_services: list[ServiceContainer] = []
+        # Service containers a settings change replaced, with the time of that,
+        # left open so requests and tasks in flight can finish on them.
+        self._retired_services: list[tuple[float, ServiceContainer]] = []
+        self._clock = time.monotonic
         # Revision of the settings the cached clients follow; None until the
         # first successful read.
         self._clients_revision: int | None = None
@@ -1083,10 +1092,12 @@ class AppContainer:
             logger.debug("Settings refresh skipped: {error}", error=str(exc))
             readable = False
 
-        # Close containers retired by the previous change; by now nothing that
-        # was in flight then is still holding them.
-        retired, self._retired_services = self._retired_services, []
-        for old in retired:
+        # Close the containers whose grace period is over. The list is split with
+        # no await in between, so concurrent callers never close one twice.
+        deadline = self._clock() - RETIRED_SERVICES_GRACE_SECONDS
+        expired = [old for retired_at, old in self._retired_services if retired_at <= deadline]
+        self._retired_services = [entry for entry in self._retired_services if entry[0] > deadline]
+        for old in expired:
             await self._close_services(old)
 
         if not readable:
@@ -1103,7 +1114,7 @@ class AppContainer:
 
         old_services = self.__dict__.pop("services", None)
         if old_services is not None:
-            self._retired_services.append(old_services)
+            self._retired_services.append((self._clock(), old_services))
         # Use cases captured service references at resolve time, so they are
         # rebuilt from the fresh service container too.
         self.__dict__.pop("use_cases", None)
@@ -1121,7 +1132,7 @@ class AppContainer:
     async def shutdown(self) -> None:
         """Hook for disposing resources during application shutdown."""
 
-        for retired in self._retired_services:
+        for _, retired in self._retired_services:
             await self._close_services(retired)
         self._retired_services = []
 

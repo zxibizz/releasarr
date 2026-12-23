@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs no re-entry.
 - **A saved setting takes effect at once.** The API kept using the clients built before the save
   until it was restarted.
-- **Sending a masked secret back keeps the stored one** instead of saving the asterisks as the key.
+- **Sending a masked secret back keeps the stored one** instead of saving the asterisks as the key,
+  the connection test probes with the stored one, and a value typed after the mask is refused.
+- **A failed connection test no longer quotes the key** (a TMDB v3 one, or one with a stray space)
+  in the reason it gives.
 
 ## [0.21.1] - 2026-12-21
 

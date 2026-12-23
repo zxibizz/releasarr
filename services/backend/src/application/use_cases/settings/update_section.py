@@ -43,9 +43,14 @@ class UpdateSettingsSectionUseCase:
                 coerced_value = coerce_value(field, value)
             except ValueError as exc:
                 raise InvalidSettingValueError(key, str(exc)) from exc
-            # The mask sent back is the stored secret left as it was.
-            if field.is_secret and coerced_value == SECRET_MASK:
-                continue
+            # The mask sent back is the stored secret left as it was; anything
+            # typed after it is a new value the field was not cleared for.
+            if field.is_secret and coerced_value.startswith(SECRET_MASK):
+                if coerced_value == SECRET_MASK:
+                    continue
+                raise InvalidSettingValueError(
+                    key, "clear the field before typing the new value, it starts with the mask"
+                )
             coerced[key] = coerced_value
 
         if not coerced:

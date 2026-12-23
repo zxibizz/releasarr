@@ -29,6 +29,10 @@ _SECRET_QUERY_PARAMS = re.compile(
     re.IGNORECASE,
 )
 
+# A key pasted with a stray space or newline is refused before it is sent, by an
+# error that quotes the whole header.
+_REFUSED_HEADER_VALUE = re.compile(r"(Illegal header value )(?:b'.*'|b\".*\")")
+
 # httpx logs every outbound request URL at INFO, which is both the bulk of our log
 # volume and the one place a credential reaches the log file. Metadata providers
 # that take their key as a query parameter would otherwise leak it.
@@ -39,6 +43,12 @@ _MUTED_LIBRARIES = ("httpx", "httpcore")
 _QUEUE_CONTEXT = "fork" if "fork" in multiprocessing.get_all_start_methods() else None
 
 
+def redact_text(text: str) -> str:
+    """Mask the credentials an error or a log line quotes back from a request."""
+    text = _REFUSED_HEADER_VALUE.sub(r"\1***", text)
+    return _SECRET_QUERY_PARAMS.sub(r"\1***", text)
+
+
 def redact_secrets(record: Record) -> None:
     """Mask credentials in a record's message before any sink receives it.
 
@@ -46,13 +56,13 @@ def redact_secrets(record: Record) -> None:
     reaches a record is a key on screen. Patching here covers every sink and the
     serialized ``text`` field along with it.
     """
-    record["message"] = _SECRET_QUERY_PARAMS.sub(r"\1***", record["message"])
+    record["message"] = redact_text(record["message"])
     # The extras are served too, as each entry's metadata, and an ``error=str(exc)``
     # there quotes whatever URL the exception did.
     extra = record.get("extra") or {}
     for key, value in extra.items():
         if isinstance(value, str):
-            extra[key] = _SECRET_QUERY_PARAMS.sub(r"\1***", value)
+            extra[key] = redact_text(value)
 
 
 class InterceptHandler(logging.Handler):

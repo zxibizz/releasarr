@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from src.core.logging import get_logger
+from src.core.logging import get_logger, redact_text
 from src.domain.enums import LogComponent
 from src.settings.config import AppSettings
-from src.settings.registry import IntegrationName
+from src.settings.registry import SECRET_MASK, IntegrationName
 
 logger = get_logger(LogComponent.INTEGRATION_SONARR)
 
@@ -46,7 +46,8 @@ def _build_client(
     from src.infrastructure.tvdb import TvdbHttpClient
 
     def pick(candidate: str | None, saved: str) -> str:
-        return candidate if candidate else saved
+        # The mask is a form posting back what it was shown, not a credential.
+        return candidate if candidate and candidate != SECRET_MASK else saved
 
     if integration == "sonarr":
         return SonarrHttpClient(
@@ -96,7 +97,8 @@ class TestIntegrationConnectionUseCase:
         try:
             await client.test_connection()
         except Exception as exc:  # httpx errors, auth failures, our own wrappers
-            detail = str(exc) or exc.__class__.__name__
+            # The error may quote the request, key and all.
+            detail = redact_text(str(exc)) or exc.__class__.__name__
             logger.info("Connection test failed", integration=integration, detail=detail)
             return ConnectionTestResultDTO(integration=integration, success=False, detail=detail)
         finally:

@@ -8,7 +8,11 @@ from src.application.queries.logs import ListLogsQuery
 from src.application.use_cases.logs.list_logs import ListLogsUseCase
 from src.application.use_cases.releases.list_releases import ListReleasesUseCase
 from src.application.use_cases.requests.list_requests import ListMediaRequestsUseCase
-from src.core.container import AppContainer, get_container
+from src.core.container import (
+    RETIRED_SERVICES_GRACE_SECONDS,
+    AppContainer,
+    get_container,
+)
 from src.infrastructure.logs import LogFileReader
 from src.infrastructure.media_requests.repository import SqlAlchemyMediaRequestRepository
 from src.infrastructure.prowlarr import ProwlarrIndexerDirectory, ProwlarrReleaseSearchService
@@ -242,3 +246,56 @@ async def test_a_save_rebuilds_clients_even_after_others_reread_the_settings() -
     assert await container.apply_settings_updates() is False
     assert container.services.sonarr is second
     await container.shutdown()
+
+
+async def test_replaced_clients_stay_open_for_the_grace_period() -> None:
+    container = AppContainer(settings=AppSettings())
+    repository = _InMemorySettingsRepository()
+    container.__dict__["settings_provider"] = LayeredSettingsProvider(
+        repository, container._env_settings
+    )
+    now = 1000.0
+    container._clock = lambda: now
+
+    async def save(concurrency: int) -> None:
+        await repository.save_overrides(overrides={"prowlarr_search_concurrency": concurrency})
+        await container.settings_provider.reload_now()
+        await container.apply_settings_updates()
+
+    await container.apply_settings_updates()
+    first = container.services.qbittorrent_client._client
+    await save(2)
+    await container.apply_settings_updates()  # the next request
+    assert first.is_closed is False
+
+    now += 60.0
+    second = container.services.qbittorrent_client._client
+    await save(3)
+
+    now += RETIRED_SERVICES_GRACE_SECONDS - 60.0
+    await container.apply_settings_updates()
+    assert (first.is_closed, second.is_closed) == (True, False)
+
+    now += 60.0
+    await container.apply_settings_updates()
+    assert second.is_closed is True
+    await container.shutdown()
+
+
+async def test_shutdown_closes_replaced_clients_without_waiting() -> None:
+    container = AppContainer(settings=AppSettings())
+    repository = _InMemorySettingsRepository()
+    container.__dict__["settings_provider"] = LayeredSettingsProvider(
+        repository, container._env_settings
+    )
+    await container.apply_settings_updates()
+    clients = [container.services.qbittorrent_client._client]
+    for concurrency in (2, 3):
+        await repository.save_overrides(overrides={"prowlarr_search_concurrency": concurrency})
+        await container.settings_provider.reload_now()
+        await container.apply_settings_updates()
+        clients.append(container.services.qbittorrent_client._client)
+
+    await container.shutdown()
+
+    assert [client.is_closed for client in clients] == [True, True, True]

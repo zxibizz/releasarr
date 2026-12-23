@@ -7,6 +7,7 @@ from pydantic import SecretStr
 
 from src.application.interfaces.settings import AppSettingsRecord
 from src.application.use_cases.settings import (
+    ConnectionTestCommand,
     EmptySettingsUpdateError,
     GetSettingsUseCase,
     InvalidSettingValueError,
@@ -21,8 +22,9 @@ from src.core.container import AppContainer
 from src.infrastructure.qbittorrent import QbittorrentClient
 from src.infrastructure.settings import LayeredSettingsProvider
 from src.infrastructure.sonarr import SonarrHttpClient
+from src.infrastructure.tmdb import TmdbHttpClient
 from src.settings.config import AppSettings
-from src.settings.registry import SETTING_FIELDS
+from src.settings.registry import SECRET_MASK, SETTING_FIELDS
 
 
 class InMemoryAppSettingsRepository:
@@ -278,3 +280,60 @@ def _update(env: AppSettings) -> tuple[LayeredSettingsProvider, UpdateSettingsSe
     repo = InMemoryAppSettingsRepository()
     provider = LayeredSettingsProvider(repo, env)
     return provider, UpdateSettingsSectionUseCase(repository=repo, provider=provider)
+
+
+@pytest.mark.parametrize(
+    ("integration", "key"),
+    [("tmdb", "PROBEKEY"), ("sonarr", "PROBEKEY ")],
+)
+async def test_a_failed_connection_test_does_not_quote_the_key(
+    monkeypatch: pytest.MonkeyPatch, integration: str, key: str
+) -> None:
+    async def refuse(self: object) -> None:
+        raise RuntimeError(
+            "for url 'https://tmdb/3/configuration?api_key=PROBEKEY'"
+            if integration == "tmdb"
+            else "request failed: Illegal header value b'PROBEKEY '"
+        )
+
+    client = TmdbHttpClient if integration == "tmdb" else SonarrHttpClient
+    monkeypatch.setattr(client, "test_connection", refuse)
+
+    result = await ConnectionTestUseCase(AppSettings()).execute(
+        integration, ConnectionTestCommand(api_key=key)
+    )
+
+    assert result.success is False
+    assert result.detail is not None
+    assert "PROBEKEY" not in result.detail
+
+
+async def test_the_connection_test_reads_the_mask_as_the_saved_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    probed: list[str] = []
+
+    async def record(self: SonarrHttpClient) -> None:
+        probed.append(self._api_key)
+
+    monkeypatch.setattr(SonarrHttpClient, "test_connection", record)
+    use_case = ConnectionTestUseCase(AppSettings(sonarr_api_key=SecretStr("saved")))
+
+    await use_case.execute("sonarr", ConnectionTestCommand(api_key=SECRET_MASK))
+
+    assert probed == ["saved"]
+
+
+async def test_update_refuses_a_secret_typed_after_the_mask() -> None:
+    repository = InMemoryAppSettingsRepository()
+    provider = LayeredSettingsProvider(repository, AppSettings())
+    use_case = UpdateSettingsSectionUseCase(repository, provider)
+
+    with pytest.raises(InvalidSettingValueError) as refused:
+        await use_case.execute(
+            "services",
+            {"sonarr_url": "http://sonarr", "sonarr_api_key": f"{SECRET_MASK}PROBEKEY"},
+        )
+
+    assert "PROBEKEY" not in str(refused.value)
+    assert await repository.get() is None
