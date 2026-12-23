@@ -24,10 +24,12 @@ if TYPE_CHECKING:
     from loguru import Record
 
 # Credentials that upstream libraries put in the query string of a logged URL, or
-# in a whole URL quoted inside another one's query.
+# in a whole URL quoted inside another one's query. Only there does ``%26`` end the
+# value, after a plain ``=`` it is a part of it.
 _SECRET_QUERY_PARAMS = re.compile(
-    r"""((?:api[-_]?key|passkey|token|password)(?:=|%3D))(?!b?\\*["'])(?:(?!%26)[^&\s"'])+""",
-    re.IGNORECASE,
+    r"""((?:api[-_]?key|passkey|token|password)(?:=|(?P<nested>%3D)))(?!b?\\*["'])
+    (?(nested)(?:(?!%26)[^&\s"'])+|[^&\s"']+)""",
+    re.IGNORECASE | re.VERBOSE,
 )
 
 # The same names before a quoted value: a keyword argument, a JSON field or a dict
@@ -42,7 +44,10 @@ _QUOTED_OPENING = re.compile(
         \s*b?(?P<quote>\\*["'])""",
     re.IGNORECASE | re.VERBOSE,
 )
-_QUOTE_OR_END = re.compile(r"""(\\*)(["'\n])""")
+# The lookbehind lets a run of backslashes be read from its start only.
+_QUOTE_OR_END = re.compile(r"""(?<!\\)(\\*)(["'\n])""")
+# What may stand right after a value's closing quote.
+_AFTER_VALUE = re.compile(r"""\Z|[\s,}\]):;]|\\*["']""")
 
 # A header written out as it is sent.
 _PLAIN_HEADER = re.compile(
@@ -69,10 +74,11 @@ _FIELD = re.compile(
     re.IGNORECASE | re.MULTILINE | re.VERBOSE,
 )
 
-# ``user:password@`` in an address. The lengths are bounded to keep a long run of
-# text with no space in it from being rescanned from every position.
+# ``user:password@`` in an address. The scheme's length is bounded to keep a long run
+# of text with no space in it from being rescanned from every position. The name and
+# the password need no bound: neither holds a ``/``, so no scan passes the next address.
 _URL_CREDENTIALS = re.compile(
-    r"""(\b[a-z][a-z0-9+.-]{0,31}://)[^/\s"'?#:]{0,256}:[^/\s"'?#]{0,2048}@""", re.IGNORECASE
+    r"""(\b[a-z][a-z0-9+.-]{0,31}://)[^/\s"'?#:]*:[^/\s"'?#]*@""", re.IGNORECASE
 )
 
 # Every pattern above needs one of these (the address one needs ``://`` and ``@``),
@@ -122,29 +128,44 @@ def _closing_quote(text: str, start: int, quote: str) -> tuple[int, bool]:
     A quote with ``n`` backslashes before it is written inside itself with every
     further ``2n + 2`` of them, so the one that closes leaves ``n`` over: a value
     ending in a backslash is not mistaken for an escaped quote.
+
+    More than ``n`` left over reads two ways, a value ending in a backslash or a
+    quote inside it (the repr of JSON). Such a quote closes only if what follows
+    it may follow a value, so that in doubt more is hidden.
     """
     depth = len(quote) - 1
     for match in _QUOTE_OR_END.finditer(text, start):
         backslashes, char = match.groups()
         if char == "\n":
             return match.start(), False
-        if char == quote[-1] and len(backslashes) % (2 * depth + 2) == depth:
+        if (
+            char == quote[-1]
+            and len(backslashes) % (2 * depth + 2) == depth
+            and (len(backslashes) == depth or _AFTER_VALUE.match(text, match.end()))
+        ):
             return match.end() - len(quote), True
     return len(text), False
 
 
 def _mask_quoted(text: str) -> str:
-    """Mask quoted values. One that was cut off is masked to the end of its line."""
+    """Mask quoted values. One that was cut off is masked to the end of its line.
+
+    A value may run into the next field's opening quote, so an opening inside what
+    is masked is followed too and the mask grows to where its value ends.
+    """
     parts: list[str] = []
-    done = 0
+    done, closed = 0, True
     for opening in _QUOTED_OPENING.finditer(text):
         start = opening.end()
-        if opening.start() < done:
+        # Nothing inside a value cut off at the end of its line reaches further.
+        if start <= done and not closed:
             continue
-        end, _ = _closing_quote(text, start, opening["quote"])
-        if end > start:
+        end, ended = _closing_quote(text, start, opening["quote"])
+        if end <= max(start, done):
+            continue
+        if start > done:
             parts += [text[done:start], "***"]
-            done = end
+        done, closed = end, ended
     return "".join([*parts, text[done:]])
 
 
@@ -316,6 +337,9 @@ class _ServerHandler(InterceptHandler):
     uvicorn reports a failed shutdown after the queues were flushed and then ends
     the process by re-raising the signal, which drops whatever is still queued.
     It says little enough for waiting on every record to cost nothing.
+
+    A sink added with ``enqueue=True`` must not log to the uvicorn logger itself:
+    its own thread would wait for its own queue and hang.
     """
 
     def emit(self, record: logging.LogRecord) -> None:

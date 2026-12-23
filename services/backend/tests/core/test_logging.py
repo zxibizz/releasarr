@@ -354,6 +354,24 @@ def test_a_long_text_is_redacted_quickly(piece: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
+        # A quote that is opened and followed by nothing but backslashes.
+        'password="' + "\\" * 300_000,
+        # Many starts of a scheme before one long name and password.
+        "a-" * 16 + "://" + "u" * 150_000 + ":" + "p" * 150_000 + " @",
+        "a://a:" * 50_000 + "@",
+    ],
+    ids=["backslashes", "long-credentials", "many-addresses"],
+)
+def test_the_worst_case_of_a_pattern_stays_linear(text: str) -> None:
+    started = time.perf_counter()
+    redact_text(text)
+
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         '{"password": "SECRET\\\\"}',
         "{'password': 'SECRET\\\\'}",
         '{\\"password\\": \\"SECRET\\\\\\\\\\"}',
@@ -366,6 +384,13 @@ def test_a_long_text_is_redacted_quickly(piece: str) -> None:
         "password: SECRET",
         "config:\n  api_key: SECRET\n",
         "{password: SECRET, user: bob}",
+        "?apikey=abc%26SECRET",
+        # The repr of JSON, where the quote inside the value looks like its end.
+        '{"password": "a\\\\"SECRET"}',
+        # A doubtful quote runs the value into the next field's opening one.
+        'password="a\\\\"/><token="SECRET"',
+        f"http://{'j' * 4000}:SECRET@tracker/announce",
+        f"http://user:{'p' * 8000}SECRET@tracker/announce",
     ],
 )
 def test_masks_the_other_shapes_of_a_credential(text: str) -> None:
