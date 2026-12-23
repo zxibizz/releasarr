@@ -107,7 +107,13 @@ class TestIntegrationConnectionUseCase:
             if is_throwaway:
                 close = getattr(client, "aclose", None) or getattr(client, "close", None)
                 if close is not None:
-                    await close()
+                    try:
+                        await close()
+                    except Exception:
+                        # The probe has its answer, closing must not replace it.
+                        logger.opt(exception=True).warning(
+                            "Failed to close the probe client", integration=integration
+                        )
 
         logger.info("Connection test succeeded", integration=integration)
         return ConnectionTestResultDTO(integration=integration, success=True)

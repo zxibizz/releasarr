@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the traceback added after them quoted the failed request as it was, to the container output, the
   log file and the logs page. It is now masked too, along with what the web server prints for a
   crash, and so are keys in headers, JSON and `user:password@` addresses. The logs page also masks
-  what earlier versions have already written.
+  what earlier versions have already written. Passkeys, qBittorrent session cookies and bare bearer
+  tokens are covered as well.
 - **A connection test of a key with non-Latin letters says it failed** instead of an internal error.
 - **A client that fails to close no longer leaves the other replaced ones open.**
 

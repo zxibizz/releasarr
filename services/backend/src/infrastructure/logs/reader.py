@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from src.core.logging import redact_text, redact_value
+from src.core.logging import may_quote_a_secret, redact_text, redact_value
 from src.domain.enums import LogService
 
 _LEVEL_MAP = {
@@ -182,15 +182,21 @@ class LogFileReader:
 
         # Redacted again on the way out: files written by an earlier version are
         # kept for two weeks. The id stays a digest of the line as it is on disk.
-        message = redact_text(str(record.get("message", "")))
+        # Every field is a piece of the line, so one look at it spares most records.
+        suspect = may_quote_a_secret(line)
+        message = str(record.get("message", ""))
         extra = record.get("extra")
-        metadata = redact_value(extra) if isinstance(extra, dict) else None
+        metadata = dict(extra) if isinstance(extra, dict) else None
+        if suspect:
+            message = redact_text(message)
+            metadata = redact_value(metadata)
         source = record.get("name") or record.get("module")
         component = str(metadata["component"]) if metadata and "component" in metadata else None
 
         stack_trace: str | None = None
         if record.get("exception"):
-            stack_trace = redact_text(str(payload.get("text", ""))).strip() or None
+            text = str(payload.get("text", ""))
+            stack_trace = (redact_text(text) if suspect else text).strip() or None
 
         return LogEntry(
             id=self._build_id(line, occurred_at),

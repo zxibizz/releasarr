@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+
+import pytest
 from loguru import logger
 from pydantic import SecretStr
 
@@ -334,3 +337,15 @@ async def test_a_client_failing_to_close_does_not_keep_the_others_open() -> None
     assert closed == ["sonarr", "radarr"]
     assert "Failed to close the qbittorrent client" in "".join(records)
     assert "Failed to close the tvdb client" in "".join(records)
+
+
+async def test_a_cancelled_close_is_not_swallowed() -> None:
+    class _Cancelled:
+        async def aclose(self) -> None:
+            raise asyncio.CancelledError
+
+    container = AppContainer(settings=AppSettings())
+    container.services.__dict__["sonarr"] = _Cancelled()
+
+    with pytest.raises(asyncio.CancelledError):
+        await container.shutdown()

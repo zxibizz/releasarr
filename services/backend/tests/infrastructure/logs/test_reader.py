@@ -14,8 +14,11 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from src.domain.enums import LogService
 from src.infrastructure.logs import LogFileReader
+from src.infrastructure.logs import reader as reader_module
 
 
 def serialized_record(
@@ -459,3 +462,18 @@ def test_hides_the_keys_an_earlier_version_wrote(tmp_path: Path) -> None:
     # A filter must not confirm a guess at what is hidden.
     assert reader.read_entries(task=f"token={key}") == []
     assert len(reader.read_entries(task="token=***")) == 1
+
+
+def test_a_line_with_no_hint_of_a_secret_is_read_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(value: object) -> object:
+        raise AssertionError("redaction ran for a clean line")
+
+    monkeypatch.setattr(reader_module, "redact_text", refuse)
+    monkeypatch.setattr(reader_module, "redact_value", refuse)
+    write_log(tmp_path / "backend.log", serialized_record("Nothing to hide"))
+
+    [entry] = make_reader(tmp_path / "backend.log").read_entries()
+
+    assert entry.message == "Nothing to hide"

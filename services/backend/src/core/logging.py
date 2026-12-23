@@ -23,27 +23,26 @@ else:
 if TYPE_CHECKING:
     from loguru import Record
 
-# Credentials that upstream libraries put in the query string of a logged URL.
+# Credentials that upstream libraries put in the query string of a logged URL, or
+# in a whole URL quoted inside another one's query.
 _SECRET_QUERY_PARAMS = re.compile(
-    r"""((?:api[-_]?key|token|password)=)(?!b?\\*["'])[^&\s"']+""",
+    r"""((?:api[-_]?key|passkey|token|password)(?:=|%3D))(?!b?\\*["'])(?:(?!%26)[^&\s"'])+""",
     re.IGNORECASE,
 )
 
-# The same names with a quoted value: a keyword argument, a JSON field or a dict of
-# headers, its quotes escaped any number of times. A comma separates the two only
-# in a list of header pairs, elsewhere it is ordinary prose.
-_QUOTED_SECRET = re.compile(
-    r"""(
-        (?: (?:api[-_]?key|token|password|passwd|authorization)
+# The same names before a quoted value: a keyword argument, a JSON field or a dict
+# of headers, its quotes escaped any number of times. A comma separates the two
+# only in a list of header pairs, elsewhere it is ordinary prose. Only the opening
+# is matched here, ``_mask_quoted`` looks for the end.
+_QUOTED_OPENING = re.compile(
+    r"""(?: (?:api[-_]?key|passkey|token|password|passwd|authorization)
                 (?: (?:\\*["'])?\s*= | \\*["']\s*: )
           | (?:x-api-key|x-plex-token|authorization)\\*["']\s*,
         )
-        \s*b?(?P<quote>\\*["'])
-    )
-    (?:(?!(?<!\\)(?P=quote)).)+
-    ((?<!\\)(?P=quote))""",
+        \s*b?(?P<quote>\\*["'])""",
     re.IGNORECASE | re.VERBOSE,
 )
+_QUOTE_OR_END = re.compile(r"""(\\*)(["'\n])""")
 
 # A header written out as it is sent.
 _PLAIN_HEADER = re.compile(
@@ -52,15 +51,48 @@ _PLAIN_HEADER = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
-# ``user:password@`` in an address.
+# A bearer token on its own, told from prose by a digit or by its length.
+_BEARER = re.compile(
+    r"(\bbearer\s+)(?=[a-z._~+/=-]{0,64}\d|[a-z0-9._~+/=-]{24})[a-z0-9._~+/=-]{8,}",
+    re.IGNORECASE,
+)
+
+# qBittorrent's session, as Cookie and Set-Cookie carry it.
+_SESSION_COOKIE = re.compile(r"""(\b(?:QBT_)?SID(?:_\d+)?=)[^;,\s"'\\]+""")
+
+# ``password: value`` set out as a field: alone on its line or between the braces
+# and commas of a mapping. The same words inside a sentence are left alone.
+_FIELD = re.compile(
+    r"""((?:^[ \t]*|[{,][ \t]*)(?:password|passwd|passkey|api[-_]?key)[ \t]*:[ \t]+)
+    (?!(?:str|bytes|none|null|required|missing|invalid|empty|SecretStr)\b)
+    [^\s"'{}\[\],]+(?=[ \t]*(?:$|[,}]))""",
+    re.IGNORECASE | re.MULTILINE | re.VERBOSE,
+)
+
+# ``user:password@`` in an address. The lengths are bounded to keep a long run of
+# text with no space in it from being rescanned from every position.
 _URL_CREDENTIALS = re.compile(
-    r"""(\b[a-z][a-z0-9+.-]*://)[^/\s"'?#]*:[^/\s"'?#]*@""", re.IGNORECASE
+    r"""(\b[a-z][a-z0-9+.-]{0,31}://)[^/\s"'?#:]{0,256}:[^/\s"'?#]{0,2048}@""", re.IGNORECASE
+)
+
+# Every pattern above needs one of these (the address one needs ``://`` and ``@``),
+# so a text with none of them is left without running any.
+_HINTS = (
+    "key",
+    "token",
+    "password",
+    "passwd",
+    "authorization",
+    "bearer",
+    "sid=",
+    "sid_",
+    "illegal header value",
 )
 
 # Keys of a structured field whose whole value is a credential.
 _SECRET_KEY = re.compile(
     r"x[-_](?:api[-_]?key|plex[-_]token)|api[-_]?(?:key|token)|(?:access_)?token"
-    r"|password|authorization",
+    r"|passkey|password|authorization",
     re.IGNORECASE,
 )
 
@@ -78,12 +110,55 @@ _MUTED_LIBRARIES = ("httpx", "httpcore")
 _QUEUE_CONTEXT = "fork" if "fork" in multiprocessing.get_all_start_methods() else None
 
 
+def may_quote_a_secret(text: str) -> bool:
+    """Tell cheaply whether ``redact_text`` could find anything in ``text``."""
+    lowered = text.lower()
+    return any(hint in lowered for hint in _HINTS) or ("://" in lowered and "@" in lowered)
+
+
+def _closing_quote(text: str, start: int, quote: str) -> tuple[int, bool]:
+    """Return where a value opened by ``quote`` ends, and whether it was closed.
+
+    A quote with ``n`` backslashes before it is written inside itself with every
+    further ``2n + 2`` of them, so the one that closes leaves ``n`` over: a value
+    ending in a backslash is not mistaken for an escaped quote.
+    """
+    depth = len(quote) - 1
+    for match in _QUOTE_OR_END.finditer(text, start):
+        backslashes, char = match.groups()
+        if char == "\n":
+            return match.start(), False
+        if char == quote[-1] and len(backslashes) % (2 * depth + 2) == depth:
+            return match.end() - len(quote), True
+    return len(text), False
+
+
+def _mask_quoted(text: str) -> str:
+    """Mask quoted values. One that was cut off is masked to the end of its line."""
+    parts: list[str] = []
+    done = 0
+    for opening in _QUOTED_OPENING.finditer(text):
+        start = opening.end()
+        if opening.start() < done:
+            continue
+        end, _ = _closing_quote(text, start, opening["quote"])
+        if end > start:
+            parts += [text[done:start], "***"]
+            done = end
+    return "".join([*parts, text[done:]])
+
+
 def redact_text(text: str) -> str:
     """Mask the credentials an error or a log line quotes back from a request."""
+    if not may_quote_a_secret(text):
+        return text
     text = _REFUSED_HEADER_VALUE.sub(r"\1***", text)
     text = _URL_CREDENTIALS.sub(r"\1***@", text)
-    text = _QUOTED_SECRET.sub(r"\1***\3", text)
+    text = _mask_quoted(text)
     text = _PLAIN_HEADER.sub(r"\1***", text)
+    text = _BEARER.sub(r"\1***", text)
+    text = _SESSION_COOKIE.sub(r"\1***", text)
+    text = _FIELD.sub(r"\1***", text)
     return _SECRET_QUERY_PARAMS.sub(r"\1***", text)
 
 
@@ -107,7 +182,7 @@ def redact_value(value: Any) -> Any:
     if isinstance(value, list | tuple | set | frozenset):
         # As a list, which is what JSON would have made of it.
         return [redact_value(item) for item in value]
-    text = _safe_str(value)
+    text = str(value)
     redacted = redact_text(text)
     return value if redacted == text else redacted
 
@@ -127,7 +202,10 @@ def _quotes_a_secret(exc: BaseException) -> bool:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        texts = [_safe_str(current), *map(str, getattr(current, "__notes__", ()))]
+        texts = [_safe_str(current), *map(str, getattr(current, "__notes__", None) or ())]
+        if isinstance(current, SyntaxError):
+            # Its traceback quotes the offending line, which str() does not.
+            texts.append(str(current.text))
         if any(redact_text(text) != text for text in texts):
             return True
         linked = [current.__cause__, current.__context__]
@@ -163,9 +241,14 @@ def _stand_in(exc: BaseException, made: dict[int, BaseException]) -> BaseExcepti
         copy.__context__ = _stand_in(exc.__context__, made)
     # After the cause, which sets this flag by itself.
     copy.__suppress_context__ = exc.__suppress_context__
-    for note in getattr(exc, "__notes__", ()):
+    for note in getattr(exc, "__notes__", None) or ():
         copy.add_note(redact_text(str(note)))
     return copy.with_traceback(exc.__traceback__)
+
+
+def _withheld(what: str, failure: Exception) -> str:
+    """Stand for something that could not be redacted and so is not written."""
+    return f"<{what} withheld, redaction failed: {type(failure).__name__}>"
 
 
 def redact_secrets(record: Record) -> None:
@@ -174,20 +257,36 @@ def redact_secrets(record: Record) -> None:
     The log file is served to the browser by the /logs endpoint, so a key that
     reaches a record is a key on screen. Patching here covers every sink and the
     serialized ``text`` field along with it.
+
+    This runs inside the caller's logging call, so it never raises: what cannot
+    be redacted is replaced, never written as it was.
     """
-    record["message"] = redact_text(record["message"])
+    try:
+        record["message"] = redact_text(record["message"])
+    except Exception as failure:
+        record["message"] = _withheld("message", failure)
     # The extras are served too, as each entry's metadata, and an ``error=str(exc)``
     # there quotes whatever URL the exception did.
-    extra = record.get("extra")
-    if extra:
-        # Updated in place; nested containers are copied, never edited.
-        extra.update(redact_value(dict(extra)))
+    extra = record.get("extra") or {}
+    for key, value in list(extra.items()):
+        try:
+            extra[key] = redact_value({key: value})[key]
+        except Exception as failure:
+            extra[key] = _withheld("value", failure)
     # The traceback is rendered later, by each sink, from the exception itself.
     exception = record.get("exception")
-    if exception is not None and exception.value is not None:
-        if _quotes_a_secret(exception.value):
-            # The type stays the real one: the sinks' queue pickles it by name.
-            record["exception"] = exception._replace(value=_stand_in(exception.value, {}))
+    if exception is None or exception.value is None:
+        return
+    try:
+        if not _quotes_a_secret(exception.value):
+            return
+        stand_in = _stand_in(exception.value, {})
+    except Exception as failure:
+        # The frames are source code and stay; the messages and the chain go.
+        name = type(exception.value).__name__
+        stand_in = type(name, (Exception,), {})(_withheld("exception", failure))
+    # The type stays the real one: the sinks' queue pickles it by name.
+    record["exception"] = exception._replace(value=stand_in)
 
 
 class InterceptHandler(logging.Handler):
@@ -204,11 +303,24 @@ class InterceptHandler(logging.Handler):
         # rather than to the library that logged it, and the /logs endpoint
         # reports the source of all of them as src.core.logging.
         frame, depth = inspect.currentframe(), 0
-        while frame and (depth == 0 or frame.f_code.co_filename == logging.__file__):
+        while frame and (depth == 0 or frame.f_code.co_filename in (logging.__file__, __file__)):
             frame = frame.f_back
             depth += 1
 
         logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+
+
+class _ServerHandler(InterceptHandler):
+    """Hand on the web server's records and wait until the sinks have them.
+
+    uvicorn reports a failed shutdown after the queues were flushed and then ends
+    the process by re-raising the signal, which drops whatever is still queued.
+    It says little enough for waiting on every record to cost nothing.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        super().emit(record)
+        logger.complete()
 
 
 def _resolve_level(name: str) -> str:
@@ -302,8 +414,8 @@ def configure_logging(settings: AppSettings, *, service: LogService) -> None:
     # uvicorn prints an unhandled error's traceback a second time through a handler
     # of its own, past the redaction. Its access log is left as it was set up.
     server_logger = logging.getLogger("uvicorn")
-    server_logger.handlers = []
-    server_logger.propagate = True
+    server_logger.handlers = [_ServerHandler()]
+    server_logger.propagate = False
 
 
 def get_logger(component: LogComponent, **extra: object) -> Logger:

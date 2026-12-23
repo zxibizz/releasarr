@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import time
 import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import Any, TypedDict
 import pytest
 from loguru import logger
 
-from src.core.logging import InterceptHandler, configure_logging, redact_secrets
+from src.core.logging import InterceptHandler, configure_logging, redact_secrets, redact_text
 from src.domain.enums import LogService
 from src.settings.config import AppSettings
 
@@ -41,6 +42,9 @@ def restore_logging() -> Iterator[None]:
         # there, every library's records keep being funnelled into Loguru for the
         # rest of the suite and land in other tests' sinks. Only ours is dropped;
         # what pytest installed for its own capture stays.
+        server_logger = logging.getLogger("uvicorn")
+        server_logger.handlers = []
+        server_logger.propagate = True
         root = logging.getLogger()
         root.handlers = [
             handler for handler in root.handlers if not isinstance(handler, InterceptHandler)
@@ -332,3 +336,128 @@ def test_what_uvicorn_reports_is_redacted_too(
     for output in (capsys.readouterr().out, log_file.read_text(encoding="utf-8")):
         assert "Exception in ASGI application" in output
         assert KEY not in output
+
+
+@pytest.mark.parametrize(
+    "piece", ["a-", '"', "'", "\\", "password=", '"token":"', 'password="\\"', "a://a:", "{ "]
+)
+def test_a_long_text_is_redacted_quickly(piece: str) -> None:
+    # The hint makes every pattern run.
+    text = "token ://@ " + piece * (300_000 // len(piece))
+
+    started = time.perf_counter()
+    redact_text(text)
+
+    assert time.perf_counter() - started < 1.5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"password": "SECRET\\\\"}',
+        "{'password': 'SECRET\\\\'}",
+        '{\\"password\\": \\"SECRET\\\\\\\\\\"}',
+        'password="SECRET',
+        "http://tracker/announce?passkey=SECRET1",
+        "Cookie: SID=SECRET; path=/",
+        "Set-Cookie: QBT_SID_8080=SECRET",
+        "sent Bearer SECRET.123456",
+        "url=http%3A%2F%2Fx%3Fa%3D1%26apikey%3DSECRET%26b%3D2",
+        "password: SECRET",
+        "config:\n  api_key: SECRET\n",
+        "{password: SECRET, user: bob}",
+    ],
+)
+def test_masks_the_other_shapes_of_a_credential(text: str) -> None:
+    redacted = redact_text(text)
+
+    assert "SECRET" not in redacted
+    assert "***" in redacted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bearer authentication is not supported",
+        "Wrong password: try again",
+        "password: required",
+        "token: expired",
+        "residSID is not a cookie",
+    ],
+)
+def test_leaves_prose_alone(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def _cyclic() -> dict[str, Any]:
+    value: dict[str, Any] = {"token": KEY}
+    value["self"] = value
+    return value
+
+
+class _Unprintable:
+    def __str__(self) -> str:
+        raise RuntimeError(KEY)
+
+
+def test_a_failing_redaction_neither_raises_nor_writes_what_it_could_not_clean(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log_file = configure(tmp_path)
+    deep: Exception = ValueError(f"?apikey={KEY}")
+    for _ in range(3000):
+        outer = ValueError("again")
+        outer.__cause__ = deep
+        deep = outer
+    odd = ValueError(f"?apikey={KEY}")
+    odd.__notes__ = None  # type: ignore[assignment]
+
+    log = logger.bind(component="api.error")
+    log.opt(exception=deep).error("deep", loop=_cyclic(), thing=_Unprintable())
+    log.opt(exception=odd).error("odd")
+    records = written_records(log_file)
+    output = log_file.read_text(encoding="utf-8") + capsys.readouterr().out
+
+    assert KEY not in output
+    assert [record["message"] for record in records] == ["deep", "odd"]
+    assert records[0]["level"]["name"] == "ERROR"
+    assert records[0]["extra"]["component"] == "api.error"
+    assert records[0]["extra"]["loop"] == "<value withheld, redaction failed: RecursionError>"
+    assert records[0]["extra"]["thing"] == "<value withheld, redaction failed: RuntimeError>"
+    assert records[0]["exception"]["type"] == "ValueError"
+    assert "redaction failed: RecursionError" in records[0]["exception"]["value"]
+    assert records[1]["exception"]["value"] == "?apikey=***"
+
+
+def test_the_source_line_of_a_syntax_error_is_redacted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log_file = configure(tmp_path)
+
+    try:
+        compile(f"api_key='{KEY}' +", "settings.py", "exec")
+    except SyntaxError:
+        logger.exception("Bad file")
+    logger.complete()
+    output = log_file.read_text(encoding="utf-8") + capsys.readouterr().out
+
+    assert KEY not in output
+    assert "SyntaxError" in output and "settings.py" in output
+
+
+def test_a_uvicorn_record_is_flushed_and_printed_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_file = configure(tmp_path)
+    flushes: list[bool] = []
+    flush = logger.complete
+    monkeypatch.setattr(logger, "complete", lambda: (flushes.append(True), flush())[1])
+
+    logging.getLogger("uvicorn.error").error("Application shutdown failed")
+
+    assert flushes == [True]
+    [record] = written_records(log_file)
+    # Attributed to the caller, not to the handlers in between.
+    assert record["function"] == "test_a_uvicorn_record_is_flushed_and_printed_once"
+    assert capsys.readouterr().out.count("Application shutdown failed") == 1
+    assert log_file.read_text(encoding="utf-8").count('"Application shutdown failed"') == 1

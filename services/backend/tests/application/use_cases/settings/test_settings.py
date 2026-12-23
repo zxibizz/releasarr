@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from pydantic import SecretStr
 
@@ -351,3 +353,27 @@ async def test_a_key_outside_ascii_is_an_ordinary_failed_test(integration: str) 
     assert result.success is False
     assert result.detail is not None
     assert key not in result.detail
+
+
+async def test_a_probe_client_failing_to_close_keeps_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def succeed(self: SonarrHttpClient) -> None:
+        return None
+
+    async def fail(self: SonarrHttpClient) -> None:
+        raise RuntimeError("already gone")
+
+    monkeypatch.setattr(SonarrHttpClient, "test_connection", succeed)
+    monkeypatch.setattr(SonarrHttpClient, "aclose", fail)
+
+    result = await ConnectionTestUseCase(AppSettings()).execute("sonarr")
+
+    assert result.success is True
+
+    async def cancel(self: SonarrHttpClient) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(SonarrHttpClient, "aclose", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await ConnectionTestUseCase(AppSettings()).execute("sonarr")
