@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
+from pydantic import SecretStr
+
 from src.settings.config import normalize_url_base
 
 SettingsSection = Literal[
@@ -133,6 +135,10 @@ READONLY_KEYS: tuple[str, ...] = (
 )
 
 SECTION_KEYS: tuple[SettingsSection, ...] = get_args(SettingsSection)
+
+
+# What a set secret reads back as. A form may post it again, meaning "unchanged".
+SECRET_MASK = str(SecretStr("set"))
 
 
 def coerce_value(field: SettingField, value: Any) -> Any:

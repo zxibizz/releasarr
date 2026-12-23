@@ -218,3 +218,27 @@ async def test_apply_settings_updates_is_a_noop_without_a_revision_change() -> N
 
     assert changed is False
     assert container.__dict__["services"] is first
+
+
+async def test_a_save_rebuilds_clients_even_after_others_reread_the_settings() -> None:
+    container = AppContainer(settings=AppSettings())
+    repository = _InMemorySettingsRepository()
+    container.__dict__["settings_provider"] = LayeredSettingsProvider(
+        repository, container._env_settings
+    )
+    container.repositories.__dict__["app_settings"] = repository
+    await container.apply_settings_updates()
+    first = container.services.sonarr
+
+    await container.use_cases.settings.update_section.execute(
+        "services", {"sonarr_api_key": "new-key"}
+    )
+    await container.use_cases.settings.get.execute()
+
+    assert await container.apply_settings_updates() is True
+    second = container.services.sonarr
+    assert second is not first
+    assert second._api_key == "new-key"
+    assert await container.apply_settings_updates() is False
+    assert container.services.sonarr is second
+    await container.shutdown()

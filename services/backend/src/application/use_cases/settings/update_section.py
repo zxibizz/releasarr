@@ -11,7 +11,12 @@ from src.application.use_cases.settings.exceptions import (
     SettingLockedError,
     UnknownSettingKeyError,
 )
-from src.settings.registry import FIELDS_BY_KEY, SettingsSection, coerce_value
+from src.settings.registry import (
+    FIELDS_BY_KEY,
+    SECRET_MASK,
+    SettingsSection,
+    coerce_value,
+)
 
 
 class UpdateSettingsSectionUseCase:
@@ -35,9 +40,16 @@ class UpdateSettingsSectionUseCase:
             if key in locked:
                 raise SettingLockedError(key)
             try:
-                coerced[key] = coerce_value(field, value)
+                coerced_value = coerce_value(field, value)
             except ValueError as exc:
                 raise InvalidSettingValueError(key, str(exc)) from exc
+            # The mask sent back is the stored secret left as it was.
+            if field.is_secret and coerced_value == SECRET_MASK:
+                continue
+            coerced[key] = coerced_value
+
+        if not coerced:
+            return
 
         # Merge into the stored overrides: fields not named keep their stored
         # value (or fall back to the environment), named ones take the new value.

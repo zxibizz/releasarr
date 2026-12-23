@@ -13,6 +13,7 @@ from httpx import AsyncClient
 from src.api.app import app
 from src.api.routes.settings import (
     _download_categories_use_case,
+    _get_container,
     _get_use_case,
     _indexer_categories_use_case,
     _quality_profiles_use_case,
@@ -32,8 +33,10 @@ from src.application.use_cases.settings import (
     UnknownSettingKeyError,
     UpdateSettingsSectionUseCase,
 )
+from src.core.container import AppContainer
 from src.infrastructure.settings import LayeredSettingsProvider
 from src.settings.config import AppSettings
+from src.settings.registry import SECRET_MASK
 from tests.application.use_cases.settings.test_settings import InMemoryAppSettingsRepository
 
 API_KEY_HEADER: dict[str, str] = {}
@@ -304,3 +307,65 @@ async def test_download_category_options_say_qbittorrent_is_absent(
         )
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+@pytest.fixture
+async def live_container(monkeypatch: pytest.MonkeyPatch):
+    """A real container behind both the routes and the refresh middleware."""
+
+    container = AppContainer(settings=AppSettings())
+    repository = InMemoryAppSettingsRepository()
+    container.__dict__["settings_provider"] = LayeredSettingsProvider(
+        repository, container._env_settings
+    )
+    container.repositories.__dict__["app_settings"] = repository
+    monkeypatch.setattr("src.api.request_logging.get_container", lambda: container)
+    with override_dependency(_get_container, container):
+        yield container
+    await container.shutdown()
+
+
+async def test_a_saved_key_reaches_the_clients_without_a_restart(
+    api_client: AsyncClient, live_container: AppContainer
+) -> None:
+    await api_client.get("/settings", headers=API_KEY_HEADER)
+    before = live_container.services.sonarr
+
+    await api_client.patch(
+        "/settings/services",
+        json={"values": {"sonarr_api_key": "new-key"}},
+        headers=API_KEY_HEADER,
+    )
+
+    after = live_container.services.sonarr
+    assert after is not before
+    assert after._api_key == "new-key"
+
+    await api_client.get("/settings", headers=API_KEY_HEADER)
+    assert live_container.services.sonarr is after
+
+
+async def test_a_mask_sent_back_keeps_the_stored_secret(
+    api_client: AsyncClient, live_container: AppContainer
+) -> None:
+    async def patch(values: dict[str, Any]) -> dict[str, Any]:
+        response = await api_client.patch(
+            "/settings/services", json={"values": values}, headers=API_KEY_HEADER
+        )
+        assert response.status_code == status.HTTP_200_OK
+        return response.json()["values"]["services"]
+
+    shown = await patch({"sonarr_api_key": "stored-key"})
+    assert shown["sonarr_api_key"] == SECRET_MASK
+    saved = live_container.services.sonarr
+
+    await patch({"sonarr_api_key": SECRET_MASK})
+    assert live_container.services.sonarr is saved
+
+    await patch({"sonarr_api_key": SECRET_MASK, "sonarr_url": "http://sonarr:8989"})
+    assert live_container.settings.sonarr_url == "http://sonarr:8989"
+    assert live_container.settings.sonarr_api_key.get_secret_value() == "stored-key"
+
+    shown = await patch({"sonarr_api_key": ""})
+    assert shown["sonarr_api_key"] == ""
+    assert live_container.settings.sonarr_api_key.get_secret_value() == ""

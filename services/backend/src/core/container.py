@@ -1034,6 +1034,9 @@ class AppContainer:
         # Old service containers awaiting close, retired one refresh after a
         # settings change so an in-flight request keeps its references.
         self._retired_services: list[ServiceContainer] = []
+        # Revision of the settings the cached clients follow; None until the
+        # first successful read.
+        self._clients_revision: int | None = None
 
     @property
     def settings(self) -> AppSettings:
@@ -1061,22 +1064,24 @@ class AppContainer:
         return None
 
     async def apply_settings_updates(self) -> bool:
-        """Reload stored overrides when their revision moved, rebuilding clients.
+        """Rebuild clients when the resolved settings revision moved.
 
         Cheap when nothing changed (one revision read per provider interval), so
-        the API middleware and the scheduler loops call it freely. On a change the
-        resolved settings swap, logging is re-applied for a new level, and the
-        service and use-case caches are dropped so the next resolve builds clients
-        from the new settings.
+        the API middleware and the scheduler loops call it freely. The provider may
+        have been re-read by anyone else (a save, a settings view), so the revision
+        is compared with the one remembered here. On a change logging is re-applied
+        for a new level, and the service and use-case caches are dropped so the
+        next resolve builds clients from the new settings.
         """
 
         try:
-            changed = await self.settings_provider.refresh_if_stale()
+            await self.settings_provider.refresh_if_stale()
+            readable = True
         except Exception as exc:
             # A settings read failing must not 500 an otherwise-served request.
             # A missing table before migrations is the common case; log it low.
             logger.debug("Settings refresh skipped: {error}", error=str(exc))
-            changed = False
+            readable = False
 
         # Close containers retired by the previous change; by now nothing that
         # was in flight then is still holding them.
@@ -1084,8 +1089,15 @@ class AppContainer:
         for old in retired:
             await self._close_services(old)
 
-        if not changed:
+        if not readable:
             return False
+
+        # Read and recorded with no await in between, so concurrent callers
+        # rebuild once.
+        revision = self.settings_provider.current_revision()
+        if revision == self._clients_revision:
+            return False
+        self._clients_revision = revision
 
         configure_logging(self.settings, service=self._log_service)
 

@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory, so the connection test and the client of that service failed on it, and the settings
   response carried it unmasked. It is now masked like one set in the environment; the stored value
   needs no re-entry.
+- **A saved setting takes effect at once.** The API kept using the clients built before the save
+  until it was restarted.
+- **Sending a masked secret back keeps the stored one** instead of saving the asterisks as the key.
 
 ## [0.21.1] - 2026-12-21
 
