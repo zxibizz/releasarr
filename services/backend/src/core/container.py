@@ -1121,13 +1121,22 @@ class AppContainer:
         return True
 
     async def _close_services(self, services: ServiceContainer) -> None:
-        client = services.__dict__.get("qbittorrent_client")
-        if client is not None:
-            await client.close()
-        for key in ("tvdb", "tmdb", "sonarr", "radarr", "release_search", "indexer_directory"):
+        keys = ("tvdb", "tmdb", "sonarr", "radarr", "release_search", "indexer_directory")
+        for key in ("qbittorrent_client", *keys):
             service = services.__dict__.get(key)
-            if service is not None and hasattr(service, "aclose"):
-                await service.aclose()
+            if service is None:
+                continue
+            method = "close" if key == "qbittorrent_client" else "aclose"
+            close = getattr(service, method, None)
+            if close is None:
+                continue
+            try:
+                await close()
+            except Exception:
+                # One client failing to close must not leave the others open.
+                logger.opt(exception=True).warning(
+                    "Failed to close the {client} client", client=key.removesuffix("_client")
+                )
 
     async def shutdown(self) -> None:
         """Hook for disposing resources during application shutdown."""

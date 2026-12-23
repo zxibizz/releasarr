@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from loguru import logger
 from pydantic import SecretStr
 
 from src.application.queries.logs import ListLogsQuery
@@ -299,3 +300,37 @@ async def test_shutdown_closes_replaced_clients_without_waiting() -> None:
     await container.shutdown()
 
     assert [client.is_closed for client in clients] == [True, True, True]
+
+
+async def test_a_client_failing_to_close_does_not_keep_the_others_open() -> None:
+    closed: list[str] = []
+
+    class _Client:
+        def __init__(self, name: str, fails: bool = False) -> None:
+            self.name, self.fails = name, fails
+
+        async def close(self) -> None:
+            await self.aclose()
+
+        async def aclose(self) -> None:
+            if self.fails:
+                raise RuntimeError("already gone")
+            closed.append(self.name)
+
+    container = AppContainer(settings=AppSettings())
+    services = container.services
+    services.__dict__["qbittorrent_client"] = _Client("qbittorrent", fails=True)
+    services.__dict__["tvdb"] = _Client("tvdb", fails=True)
+    services.__dict__["sonarr"] = _Client("sonarr")
+    services.__dict__["radarr"] = _Client("radarr")
+    records: list[str] = []
+    sink = logger.add(records.append, format="{message}", level="WARNING")
+
+    try:
+        await container.shutdown()
+    finally:
+        logger.remove(sink)
+
+    assert closed == ["sonarr", "radarr"]
+    assert "Failed to close the qbittorrent client" in "".join(records)
+    assert "Failed to close the tvdb client" in "".join(records)

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   log file and the logs page. It is now masked too, along with what the web server prints for a
   crash, and so are keys in headers, JSON and `user:password@` addresses. The logs page also masks
   what earlier versions have already written.
+- **A connection test of a key with non-Latin letters says it failed** instead of an internal error.
+- **A client that fails to close no longer leaves the other replaced ones open.**
 
 ## [0.21.2] - 2026-12-23
 

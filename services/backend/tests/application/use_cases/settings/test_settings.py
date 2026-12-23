@@ -337,3 +337,17 @@ async def test_update_refuses_a_secret_typed_after_the_mask() -> None:
 
     assert "PROBEKEY" not in str(refused.value)
     assert await repository.get() is None
+
+
+@pytest.mark.parametrize("integration", ["sonarr", "radarr", "prowlarr", "tvdb", "tmdb"])
+async def test_a_key_outside_ascii_is_an_ordinary_failed_test(integration: str) -> None:
+    key = "made-up-ключ"
+
+    result = await ConnectionTestUseCase(AppSettings()).execute(
+        integration,
+        ConnectionTestCommand(url="http://127.0.0.1:9", api_key=key),
+    )
+
+    assert result.success is False
+    assert result.detail is not None
+    assert key not in result.detail

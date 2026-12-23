@@ -93,8 +93,10 @@ class TestIntegrationConnectionUseCase:
         command: ConnectionTestCommand | None = None,
     ) -> ConnectionTestResultDTO:
         command = command or ConnectionTestCommand()
-        client, is_throwaway = _build_client(integration, self._settings, command)
+        client, is_throwaway = None, False
         try:
+            # Inside the try: a key outside ASCII is refused while the client is built.
+            client, is_throwaway = _build_client(integration, self._settings, command)
             await client.test_connection()
         except Exception as exc:  # httpx errors, auth failures, our own wrappers
             # The error may quote the request, key and all.
