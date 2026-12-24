@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-24
+
 ### Added
 
 - **A request's episodes say when each was downloaded.** `GET /requests/{id}/episodes` answers with
@@ -532,7 +534,8 @@ First public release.
 See [docs/upgrading.md](docs/upgrading.md) for moving an existing install onto
 the new layout.
 
-[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/zxibizz/releasarr/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.23.0
 [0.22.0]: https://github.com/zxibizz/releasarr/releases/tag/v0.22.0
 [0.21.3]: https://github.com/zxibizz/releasarr/releases/tag/v0.21.3
 [0.21.2]: https://github.com/zxibizz/releasarr/releases/tag/v0.21.2
