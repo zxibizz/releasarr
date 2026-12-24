@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A request's episodes say when each was downloaded.** `GET /requests/{id}/episodes` answers with
+  `downloaded_at`, the moment Sonarr imported the episode's current file; replacing the file moves
+  it.
+
 ## [0.22.0] - 2026-12-23
 
 ### Added

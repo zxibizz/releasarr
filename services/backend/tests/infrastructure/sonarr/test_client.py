@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Coroutine
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
 
@@ -371,3 +372,36 @@ async def test_a_missing_api_key_is_reported_as_configuration_not_as_a_401() -> 
 
     with pytest.raises(HttpClientError, match="RELEASARR_SONARR_API_KEY"):
         await client.list_series()
+
+
+@pytest.mark.parametrize(
+    ("has_file", "episode_file", "expected"),
+    [
+        (True, {"dateAdded": "2026-03-01T10:20:30Z"}, datetime(2026, 3, 1, 10, 20, 30, tzinfo=UTC)),
+        (
+            True,
+            {"dateAdded": "2026-03-01T13:20:30+03:00"},
+            datetime(2026, 3, 1, 10, 20, 30, tzinfo=UTC),
+        ),
+        (True, {"dateAdded": "2026-03-01T10:20:30"}, datetime(2026, 3, 1, 10, 20, 30, tzinfo=UTC)),
+        (False, {"dateAdded": "2026-03-01T10:20:30Z"}, None),
+        (True, None, None),
+        (True, {}, None),
+        (True, {"dateAdded": ""}, None),
+        (True, {"dateAdded": "yesterday"}, None),
+        (True, {"dateAdded": 5}, None),
+        (True, {"dateAdded": "0001-01-01T00:00:00Z"}, None),
+    ],
+)
+async def test_get_episodes_reads_when_the_file_was_imported(
+    has_file: bool, episode_file: dict[str, Any] | None, expected: datetime | None
+) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        item: dict[str, Any] = {"id": 1, "hasFile": has_file}
+        if episode_file is not None:
+            item["episodeFile"] = episode_file
+        return httpx.Response(200, json=[item])
+
+    [episode] = await build_client(handler).get_episodes(42)
+
+    assert episode.file_added_at == expected

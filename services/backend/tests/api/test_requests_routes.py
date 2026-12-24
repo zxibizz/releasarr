@@ -176,6 +176,7 @@ def make_episodes_dto() -> SeasonEpisodesDTO:
                 status=EpisodeStatus.DOWNLOADED,
                 air_date=datetime(2020, 3, 1, 1, 0, tzinfo=UTC),
                 file_size=2_147_483_648,
+                downloaded_at=datetime(2020, 3, 2, 12, 30, tzinfo=UTC),
             ),
             SeasonEpisodeDTO(
                 episode_number=2,
@@ -491,6 +492,8 @@ async def test_request_episodes_report_the_season_episode_by_episode(
     assert payload["episodes"][0]["file_size"] == 2_147_483_648
     assert payload["episodes"][2]["air_date"] is None
     assert payload["episodes"][2]["file_size"] is None
+    assert payload["episodes"][0]["downloaded_at"] == "2020-03-02T12:30:00Z"
+    assert payload["episodes"][2]["downloaded_at"] is None
 
 
 @pytest.mark.asyncio

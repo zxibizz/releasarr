@@ -34,6 +34,7 @@ def episode(
     air_date: datetime | None = AIRED,
     has_file: bool = False,
     file_size: int | None = None,
+    file_added_at: datetime | None = None,
 ) -> SonarrEpisode:
     return SonarrEpisode(
         id=season * 100 + number,
@@ -43,6 +44,7 @@ def episode(
         air_date=air_date,
         has_file=has_file,
         file_size=file_size,
+        file_added_at=file_added_at,
     )
 
 
@@ -132,6 +134,20 @@ async def test_the_title_air_date_and_size_come_through() -> None:
     assert (first.title, first.air_date, first.file_size) == ("Pilot", AIRED, 1_073_741_824)
     # Nothing on disk to report for an episode with no file.
     assert second.file_size is None
+
+
+@pytest.mark.asyncio
+async def test_an_episode_says_when_its_file_was_imported() -> None:
+    repository = FakeMediaRequestRepository(
+        records={"req-1": make_record("req-1", season_number=2, sonarr_series_id=12)}
+    )
+    sonarr = FakeSonarrService(
+        episodes={12: [episode(1, has_file=True, file_added_at=AIRED), episode(2)]}
+    )
+
+    result = await build_use_case(repository=repository, sonarr=sonarr).execute("req-1")
+
+    assert [item.downloaded_at for item in result.episodes] == [AIRED, None]
 
 
 @pytest.mark.asyncio

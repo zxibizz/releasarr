@@ -142,9 +142,10 @@ class SeasonEpisode(APIModel):
     status: EpisodeStatus
     air_date: datetime | None = None
     file_size: int | None = None
+    downloaded_at: datetime | None = None
 
-    @field_serializer("air_date")
-    def _serialize_air_date(self, value: datetime | None) -> str | None:
+    @field_serializer("air_date", "downloaded_at")
+    def _serialize_timestamps(self, value: datetime | None) -> str | None:
         if value is None:
             return None
         if value.tzinfo is None:

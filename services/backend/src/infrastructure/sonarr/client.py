@@ -325,6 +325,7 @@ class SonarrHttpClient(ArrHttpClient, SonarrService):
                     has_file=bool(item.get("hasFile")),
                     file_size=self._file_size(item),
                     file_id=self._file_id(item),
+                    file_added_at=self._file_added_at(item),
                 )
             )
         return episodes
@@ -345,6 +346,29 @@ class SonarrHttpClient(ArrHttpClient, SonarrService):
         except (TypeError, ValueError):
             return None
         return size or None
+
+    def _file_added_at(self, item: dict[str, Any]) -> datetime | None:
+        """When Sonarr imported the episode's file, in UTC.
+
+        .NET's unset date (``0001-01-01``) stands for no date at all, so anything
+        before the epoch is dropped rather than shown.
+        """
+
+        if not item.get("hasFile"):
+            return None
+        file = item.get("episodeFile")
+        text = file.get("dateAdded") if isinstance(file, dict) else None
+        if not isinstance(text, str) or not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.year < 1970:
+            return None
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
 
     def _file_id(self, item: dict[str, Any]) -> int | None:
         """Sonarr's id for the episode's file, which it reports as zero for none."""

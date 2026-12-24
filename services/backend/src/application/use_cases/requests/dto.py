@@ -86,6 +86,7 @@ class SeasonEpisodeDTO:
     status: EpisodeStatus
     air_date: datetime | None = None
     file_size: int | None = None
+    downloaded_at: datetime | None = None
 
 
 @dataclass(slots=True)

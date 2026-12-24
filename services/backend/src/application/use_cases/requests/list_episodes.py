@@ -56,6 +56,7 @@ class ListRequestEpisodesUseCase:
                     status=self._status(episode, now),
                     air_date=episode.air_date,
                     file_size=episode.file_size,
+                    downloaded_at=episode.file_added_at,
                 )
                 for episode in sorted(
                     (episode for episode in episodes if episode.season_number == season_number),

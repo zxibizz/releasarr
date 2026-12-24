@@ -3057,6 +3057,13 @@ components:
           description: >-
             Bytes on disk. Null for an episode Sonarr holds no file for, and
             for one whose file it has yet to measure.
+        downloaded_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            When Sonarr imported the episode's current file, in UTC. Replacing
+            the file changes it. Null for an episode Sonarr holds no file for.
     SeasonEpisodesResponse:
       type: object
       required: [season_number, episodes]

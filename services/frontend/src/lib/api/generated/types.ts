@@ -1238,6 +1238,11 @@ export interface components {
             air_date?: string | null;
             /** @description Bytes on disk. Null for an episode Sonarr holds no file for, and for one whose file it has yet to measure. */
             file_size?: number | null;
+            /**
+             * Format: date-time
+             * @description When Sonarr imported the episode's current file, in UTC. Replacing the file changes it. Null for an episode Sonarr holds no file for.
+             */
+            downloaded_at?: string | null;
         };
         SeasonEpisodesResponse: {
             season_number: number;

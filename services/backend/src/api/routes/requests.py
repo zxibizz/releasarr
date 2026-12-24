@@ -254,6 +254,7 @@ def _episodes_to_schema(dto: SeasonEpisodesDTO) -> SeasonEpisodesResponse:
                 status=episode.status,
                 air_date=episode.air_date,
                 file_size=episode.file_size,
+                downloaded_at=episode.downloaded_at,
             )
             for episode in dto.episodes
         ],

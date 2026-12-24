@@ -76,6 +76,9 @@ class SonarrEpisode:
     # Sonarr's id for the episode file. A new import always gets a new one, and
     # nothing short of a new import changes it.
     file_id: int | None = None
+    # When Sonarr imported the file it holds now, in UTC. Replacing the file
+    # moves it.
+    file_added_at: datetime | None = None
 
 
 @dataclass(slots=True)
